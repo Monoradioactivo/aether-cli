@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.14.1...v0.14.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **deps:** pin @aetherpush/mcp 0.3.0 for initialize handshake ([#222](https://github.com/Monoradioactivo/aether-cli/issues/222)) ([1dff9a1](https://github.com/Monoradioactivo/aether-cli/commit/1dff9a1c92a360d0e13661534e29d381c7a347f7))
+
 ## [0.14.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.14.0...v0.14.1) (2026-11-26)
 
 
