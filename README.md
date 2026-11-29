@@ -142,9 +142,9 @@ The CLI detects CI environments through the `CI` variable and runs non-interacti
 
 ## MCP server (beta)
 
-The read-only [Model Context Protocol](https://modelcontextprotocol.io) server for Aether is its own package, [`@aetherpush/mcp`](https://www.npmjs.com/package/@aetherpush/mcp), which installs nothing else. Set up new clients with it, following [its README](https://github.com/Monoradioactivo/aether-mcp#readme): the setup commands, the five tools, the environment variables, the security notes and troubleshooting are all there.
+The [Model Context Protocol](https://modelcontextprotocol.io) server for Aether is its own package, [`@aetherpush/mcp`](https://www.npmjs.com/package/@aetherpush/mcp), which installs nothing else. Set up new clients with it. The package [README](https://github.com/Monoradioactivo/aether-mcp#readme) has the setup commands, the tools, the environment variables, the security notes and troubleshooting.
 
-`aether mcp` keeps working. It runs the `@aetherpush/mcp` version this CLI pins, with the same tools, the same `AETHER_MCP_API_KEY` and `AETHER_MCP_API_URL`, and nothing but MCP messages on stdout, so a client set up as `npx -y @aetherpush/cli@0.13.0 mcp` works on a newer CLI too. `serverInfo` reports the version of `@aetherpush/mcp`, not the CLI's. `aether mcp --help` lists the variables.
+`aether mcp` keeps working. It runs the `@aetherpush/mcp` version this CLI pins, with that package's tools and variables, and nothing but MCP messages on stdout, so a client set up as `npx -y @aetherpush/cli@0.13.0 mcp` works on a newer CLI too. `serverInfo` reports the version of `@aetherpush/mcp`, not the CLI's. `aether mcp --help` lists the variables.
 
 Pin an exact version whichever package you run, so npx does not pick an older copy installed globally or in the project. A CLI older than 0.13.0 has no `mcp` subcommand: it prints its banner on stdout and exits, which the client reads as a broken stream.
 
