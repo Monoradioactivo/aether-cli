@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.14.2...v0.15.0) (2026-12-01)
+
+
+### Features
+
+* **cli:** delete a single release and name the rollback target ([#226](https://github.com/Monoradioactivo/aether-cli/issues/226)) ([0d1ab90](https://github.com/Monoradioactivo/aether-cli/commit/0d1ab9079d6ff4f67db2643b30e7d8f1a82d4079))
+
+
+### Bug Fixes
+
+* **cli:** fail on a closed prompt and keep numeric names as typed ([#224](https://github.com/Monoradioactivo/aether-cli/issues/224)) ([af7e8b8](https://github.com/Monoradioactivo/aether-cli/commit/af7e8b8761aab1dedd1519e22ac1de6ac7977727))
+
 ## [0.14.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.14.1...v0.14.2) (2026-11-29)
 
 
