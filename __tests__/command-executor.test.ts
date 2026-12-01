@@ -2531,6 +2531,28 @@ describe("command-executor", () => {
       expect(result).toBe(false);
       expect(consoleLogSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid response: "maybe"'));
     });
+
+    it("fails instead of exiting quietly when the prompt closes without an answer", async () => {
+      mockPromptGet.mockImplementation(() => undefined);
+      const listenersBefore = process.listenerCount("beforeExit");
+      const pending = executor.confirm();
+      expect(process.listenerCount("beforeExit")).toBe(listenersBefore + 1);
+      process.emit("beforeExit", 0);
+      await expect(pending).rejects.toThrow(/prompt closed before it was answered, so nothing was done. Re-run with --force/);
+      expect(process.listenerCount("beforeExit")).toBe(listenersBefore);
+    });
+
+    it("stops listening for exit once the prompt is answered", async () => {
+      setConfirmResponse("y");
+      const listenersBefore = process.listenerCount("beforeExit");
+      await executor.confirm();
+      expect(process.listenerCount("beforeExit")).toBe(listenersBefore);
+    });
+
+    it("rejects when the prompt itself fails", async () => {
+      mockPromptGet.mockImplementation((_schema: any, cb: any) => cb(new Error("canceled")));
+      await expect(executor.confirm()).rejects.toThrow("canceled");
+    });
   });
 
   describe("non-interactive mode", () => {

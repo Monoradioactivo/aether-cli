@@ -467,7 +467,7 @@ function deploymentHistory(commandName: string, yargs: yargs.Argv): void {
 
 yargs
   .usage(USAGE_PREFIX + " <command>")
-  .parserConfiguration({ "nargs-eats-options": true })
+  .parserConfiguration({ "nargs-eats-options": true, "parse-positional-numbers": false })
   .demand(/*count*/ 1, /*max*/ 1) // Require exactly one non-option argument.
   .command("access-key", "View and manage the access keys associated with your account", (yargs: yargs.Argv) => {
     yargs

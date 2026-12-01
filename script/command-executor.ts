@@ -110,7 +110,12 @@ export const confirm = (message: string = "Are you sure?", autoConfirm: boolean 
   }
 
   message += " (y/N):";
-  return new Promise<boolean>((resolve, _reject): void => {
+  return new Promise<boolean>((resolve, reject): void => {
+    const closedWithoutAnswer = (): void => {
+      reject(new Error("The prompt closed before it was answered, so nothing was done. Re-run with --force to skip the prompt."));
+    };
+    process.once("beforeExit", closedWithoutAnswer);
+
     prompt.message = "";
     prompt.delimiter = "";
 
@@ -125,6 +130,12 @@ export const confirm = (message: string = "Are you sure?", autoConfirm: boolean 
         },
       },
       (err: any, result: any): void => {
+        process.removeListener("beforeExit", closedWithoutAnswer);
+        if (err) {
+          reject(err);
+          return;
+        }
+
         const accepted = result.response && result.response.toLowerCase() === "y";
         const rejected = !result.response || result.response.toLowerCase() === "n";
 
