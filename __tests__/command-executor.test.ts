@@ -20,6 +20,7 @@ const mockSdkMethods: Record<string, jest.Mock> = {
   removeCollaborator: jest.fn(),
   addDeployment: jest.fn(),
   clearDeploymentHistory: jest.fn(),
+  deleteRelease: jest.fn(),
   getDeployments: jest.fn(),
   getDeployment: jest.fn(),
   getDeploymentHistory: jest.fn(),
@@ -968,6 +969,97 @@ describe("command-executor", () => {
       expect(mockSdkMethods.clearDeploymentHistory).toHaveBeenCalledWith("MyApp", "Prod");
     });
 
+    describe("deploymentReleaseDelete", () => {
+      const deleteCommand = (overrides: object = {}): object => ({
+        type: cli.CommandType.deploymentReleaseDelete,
+        appName: "MyApp",
+        deploymentName: "Prod",
+        label: "v4",
+        ...overrides,
+      });
+
+      it("asks for confirmation, deletes the release and names it", async () => {
+        setConfirmResponse("y");
+        mockSdkMethods.deleteRelease.mockResolvedValue(undefined);
+        await executor.execute(deleteCommand());
+        expect(mockPromptGet).toHaveBeenCalledTimes(1);
+        const schema = mockPromptGet.mock.calls[0][0];
+        expect(schema.properties.response.description).toContain(
+          'Permanently delete release "v4" from the "Prod" deployment of the "MyApp" app?'
+        );
+        expect(mockSdkMethods.deleteRelease).toHaveBeenCalledWith("MyApp", "Prod", "v4");
+        expect(consoleLogSpy).toHaveBeenCalledWith('Successfully deleted release "v4" from the "Prod" deployment of the "MyApp" app.');
+      });
+
+      it("deletes nothing when the prompt is declined", async () => {
+        setConfirmResponse("n");
+        await executor.execute(deleteCommand());
+        expect(mockSdkMethods.deleteRelease).not.toHaveBeenCalled();
+        expect(consoleLogSpy).toHaveBeenCalledWith("Release deletion cancelled.");
+      });
+
+      it("refuses without --force in non-interactive mode", async () => {
+        await expect(executor.execute(deleteCommand({ nonInteractive: true }))).rejects.toThrow(/Re-run with --force/);
+        expect(mockSdkMethods.deleteRelease).not.toHaveBeenCalled();
+      });
+
+      it("proceeds without a prompt with --force in non-interactive mode", async () => {
+        mockSdkMethods.deleteRelease.mockResolvedValue(undefined);
+        await executor.execute(deleteCommand({ nonInteractive: true, force: true }));
+        expect(mockPromptGet).not.toHaveBeenCalled();
+        expect(mockSdkMethods.deleteRelease).toHaveBeenCalledWith("MyApp", "Prod", "v4");
+      });
+
+      it.each(["", " ", "latest", "v0", ".."])("refuses the label %j before the prompt and the request", async (label) => {
+        await expect(executor.execute(deleteCommand({ label, force: true }))).rejects.toThrow(/Invalid release label/);
+        expect(mockPromptGet).not.toHaveBeenCalled();
+        expect(mockSdkMethods.deleteRelease).not.toHaveBeenCalled();
+      });
+
+      it("propagates the server's refusal and prints no success", async () => {
+        const refusal = new AetherError('Cannot delete release "v4" while it is enabled.', 409, "req_1", "release_not_disabled");
+        mockSdkMethods.deleteRelease.mockRejectedValue(refusal);
+        await expect(executor.execute(deleteCommand({ force: true }))).rejects.toThrow(refusal.message);
+        expect(consoleLogSpy).not.toHaveBeenCalledWith(expect.stringContaining("Successfully deleted"));
+      });
+    });
+
+    describe("deploymentHistory table rollback rows", () => {
+      const rollbackRow = (originalLabel?: string): object => ({
+        label: "v9",
+        appVersion: "1.0.0",
+        uploadTime: Date.now(),
+        isMandatory: false,
+        releaseMethod: "Rollback",
+        originalLabel,
+        description: "",
+      });
+
+      async function printedHistory(row: object): Promise<string> {
+        mockSdkMethods.getDeploymentHistory.mockResolvedValue([row]);
+        mockSdkMethods.getDeploymentMetrics.mockResolvedValue({});
+        await executor.execute({
+          type: cli.CommandType.deploymentHistory,
+          appName: "MyApp",
+          deploymentName: "Prod",
+          format: "table",
+        });
+        return consoleLogSpy.mock.calls.map((call) => String(call[0])).join("\n");
+      }
+
+      it("names the release the server restored and no computed label", async () => {
+        const output = await printedHistory(rollbackRow("v3"));
+        expect(output).toContain("(Rolled back to v3)");
+        expect(output).not.toContain("v8");
+      });
+
+      it("names no label when the server sends none", async () => {
+        const output = await printedHistory(rollbackRow(undefined));
+        expect(output).toContain("(Rolled back)");
+        expect(output).not.toContain("undefined");
+      });
+    });
+
     it("deploymentHistory fetches history + metrics in parallel", async () => {
       mockSdkMethods.getDeploymentHistory.mockResolvedValue([
         {
@@ -1827,6 +1919,31 @@ describe("command-executor", () => {
         targetRelease: "v3",
       });
       expect(mockSdkMethods.rollback).toHaveBeenCalledWith("MyApp", "Prod", "v3");
+    });
+
+    it.each([
+      [
+        "both labels",
+        { label: "v5", originalLabel: "v3" },
+        'Successfully performed a rollback on the "Prod" deployment of the "MyApp" app to v3 (new release v5).',
+      ],
+      [
+        "no new label",
+        { originalLabel: "v3" },
+        'Successfully performed a rollback on the "Prod" deployment of the "MyApp" app to v3.',
+      ],
+      ["no target label", { label: "v5" }, 'Successfully performed a rollback on the "Prod" deployment of the "MyApp" app.'],
+      ["no package", undefined, 'Successfully performed a rollback on the "Prod" deployment of the "MyApp" app.'],
+    ])("rollback reports the server's labels: %s", async (_case, rolledBack, message) => {
+      mockSdkMethods.rollback.mockResolvedValue(rolledBack);
+      await executor.execute({
+        type: cli.CommandType.rollback,
+        appName: "MyApp",
+        deploymentName: "Prod",
+        targetRelease: null,
+        force: true,
+      });
+      expect(consoleLogSpy).toHaveBeenCalledWith(message);
     });
 
     it("rollback cancelled does nothing", async () => {

@@ -60,6 +60,7 @@ import { fileDoesNotExistOrIsDirectory, isBinaryOrZip, fileExists } from "./util
 import { enrichDescriptionWithCiMetadata } from "./utils/ci-metadata";
 import { platformMismatchWarnings, PlatformMismatchWarnings } from "./utils/app-name-platform";
 import { formatReleaseJson } from "./utils/release-json";
+import { throwForInvalidReleaseLabel } from "./utils/release-label";
 import * as keyStore from "./auth/key-store";
 import { generateDeviceId } from "./auth/pkce";
 import { runBrowserLogin } from "./auth/browser-login";
@@ -651,6 +652,24 @@ function deploymentHistoryClear(command: cli.IDeploymentHistoryClearCommand): Pr
   });
 }
 
+async function deploymentReleaseDelete(command: cli.IDeploymentReleaseDeleteCommand): Promise<void> {
+  throwForInvalidReleaseLabel(command.label);
+
+  const wasConfirmed: boolean = await confirmDestructive(
+    command,
+    `Permanently delete release "${command.label}" from the "${command.deploymentName}" deployment of the "${command.appName}" app?`
+  );
+  if (!wasConfirmed) {
+    log("Release deletion cancelled.");
+    return;
+  }
+
+  await sdk.deleteRelease(command.appName, command.deploymentName, command.label);
+  log(
+    `Successfully deleted release "${command.label}" from the "${command.deploymentName}" deployment of the "${command.appName}" app.`
+  );
+}
+
 export const deploymentList = (command: cli.IDeploymentListCommand, showPackage: boolean = true): Promise<void> => {
   throwForInvalidOutputFormat(command.format);
   let deployments: Deployment[];
@@ -930,6 +949,9 @@ export function execute(command: cli.ICommand) {
 
       case cli.CommandType.deploymentHistoryClear:
         return deploymentHistoryClear(<cli.IDeploymentHistoryClearCommand>command);
+
+      case cli.CommandType.deploymentReleaseDelete:
+        return deploymentReleaseDelete(<cli.IDeploymentReleaseDeleteCommand>command);
 
       case cli.CommandType.deploymentHistory:
         return deploymentHistory(<cli.IDeploymentHistoryCommand>command);
@@ -1291,9 +1313,7 @@ function printDeploymentHistory(command: cli.IDeploymentHistoryCommand, deployme
         if (packageObject.releaseMethod === "Promote") {
           releaseSource = `Promoted ${packageObject.originalLabel} from "${packageObject.originalDeployment}"`;
         } else if (packageObject.releaseMethod === "Rollback") {
-          const labelNumber: number = parseInt(packageObject.label.substring(1));
-          const lastLabel: string = "v" + (labelNumber - 1);
-          releaseSource = `Rolled back ${lastLabel} to ${packageObject.originalLabel}`;
+          releaseSource = packageObject.originalLabel ? `Rolled back to ${packageObject.originalLabel}` : "Rolled back";
         }
 
         if (releaseSource) {
@@ -2106,6 +2126,14 @@ export const releaseReact = (command: cli.IReleaseReactCommand): Promise<void> =
   );
 };
 
+function describeRollbackLabels(rolledBack: Package | undefined): string {
+  if (!rolledBack?.originalLabel) {
+    return "";
+  }
+  const target = ` to ${rolledBack.originalLabel}`;
+  return rolledBack.label ? `${target} (new release ${rolledBack.label})` : target;
+}
+
 function rollback(command: cli.IRollbackCommand): Promise<void> {
   return confirm(undefined, command.nonInteractive || !!command.force).then((wasConfirmed: boolean) => {
     if (!wasConfirmed) {
@@ -2113,11 +2141,19 @@ function rollback(command: cli.IRollbackCommand): Promise<void> {
       return;
     }
 
-    return sdk.rollback(command.appName, command.deploymentName, command.targetRelease || undefined).then((): void => {
-      log(
-        'Successfully performed a rollback on the "' + command.deploymentName + '" deployment of the "' + command.appName + '" app.'
-      );
-    });
+    return sdk
+      .rollback(command.appName, command.deploymentName, command.targetRelease || undefined)
+      .then((rolledBack: Package | undefined): void => {
+        log(
+          'Successfully performed a rollback on the "' +
+            command.deploymentName +
+            '" deployment of the "' +
+            command.appName +
+            '" app' +
+            describeRollbackLabels(rolledBack) +
+            "."
+        );
+      });
   });
 }
 

@@ -463,6 +463,49 @@ describe("management-sdk / AccountManager", () => {
       expect(init.method).toBe("DELETE");
     });
 
+    it("deleteRelease DELETEs one label under /history", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(emptyResponse(204));
+      await sdk.deleteRelease("my app", "Production", "v4");
+      const { url, init } = lastFetchCall(fetchSpy);
+      expect(url).toBe(`${TEST_SERVER}/v1/apps/my%20app/deployments/Production/history/v4`);
+      expect(init.method).toBe("DELETE");
+      expect(init.body).toBeUndefined();
+    });
+
+    it.each(["", " ", "..", "latest", "v0", "v4/.."])("deleteRelease sends no request for the label %j", async (label) => {
+      const sdk = newSdk();
+      await expect(sdk.deleteRelease("my-app", "Production", label)).rejects.toThrow(/Invalid release label/);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["release_not_disabled", 'Cannot delete release "v4" while it is enabled. Disable it first, then delete it.'],
+      [
+        "release_is_latest",
+        'Cannot delete release "v7": it is the newest release of this deployment. Release or roll back first, then delete it.',
+      ],
+      [
+        "release_holds_binary_track",
+        'Cannot delete release "v5": it is the newest release for binary version 1.2.0, so deleting it would let an older release reach that binary.',
+      ],
+    ])("deleteRelease rejects %s with the server's message", async (code, error) => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(jsonResponse(409, { code, error, requestId: "req_1" }));
+      await expect(sdk.deleteRelease("my-app", "Production", "v4")).rejects.toMatchObject({ message: error, code, statusCode: 409 });
+    });
+
+    it("deleteRelease adds the wait to a 503 message", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse(503, { code: "connection_failed", error: "Another change is in progress.", retryAfterSeconds: 5 })
+      );
+      await expect(sdk.deleteRelease("my-app", "Production", "v4")).rejects.toMatchObject({
+        message: "Another change is in progress. Retry after 5 seconds.",
+        statusCode: 503,
+      });
+    });
+
     it("getDeploymentMetrics returns the metrics map", async () => {
       const sdk = newSdk();
       fetchSpy.mockResolvedValueOnce(jsonResponse(200, { metrics: { v1: { active: 100 } } }));

@@ -31,6 +31,7 @@ import {
   readRetryAfterSeconds,
   readValidationErrors,
 } from "./errors";
+import { throwForInvalidReleaseLabel } from "./utils/release-label";
 
 const packageJson = require("../../package.json");
 
@@ -252,6 +253,11 @@ class AccountManager {
 
   public async clearDeploymentHistory(appName: string, deploymentName: string): Promise<void> {
     await this.request("DELETE", urlEncode`/v1/apps/${appName}/deployments/${deploymentName}/history`, undefined, false);
+  }
+
+  public async deleteRelease(appName: string, deploymentName: string, label: string): Promise<void> {
+    throwForInvalidReleaseLabel(label);
+    await this.request("DELETE", urlEncode`/v1/apps/${appName}/deployments/${deploymentName}/history/${label}`, undefined, false);
   }
 
   public async getDeployments(appName: string): Promise<Deployment[]> {
