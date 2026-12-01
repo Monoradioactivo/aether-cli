@@ -464,6 +464,36 @@ describe("command-parser", () => {
       expect(cmd.deploymentName).toBe(name);
     });
 
+    it("'deployment delete-release <appName> <deploymentName> <label>'", () => {
+      const cmd = parseArgs(["deployment", "delete-release", "MyApp", "Prod", "v4", "--force"]);
+      expect(cmd.type).toBe(CommandType.deploymentReleaseDelete);
+      expect(cmd.appName).toBe("MyApp");
+      expect(cmd.deploymentName).toBe("Prod");
+      expect(cmd.label).toBe("v4");
+      expect(cmd.force).toBe(true);
+    });
+
+    it("'deployment delete-release' hands an empty label on to be refused by name", () => {
+      const cmd = parseArgs(["deployment", "delete-release", "MyApp", "Prod", ""]);
+      expect(cmd.type).toBe(CommandType.deploymentReleaseDelete);
+      expect(cmd.label).toBe("");
+    });
+
+    it.each(["1.10", "1.0", "007", "1e3", "0x10"])("'deployment delete-release' keeps the name %s as typed", (name) => {
+      const cmd = parseArgs(["deployment", "delete-release", name, name, "v4"]);
+      expect(cmd.appName).toBe(name);
+      expect(cmd.deploymentName).toBe(name);
+    });
+
+    it("'deployment delete-release' without a label yields no command", () => {
+      expect(parseArgs(["deployment", "delete-release", "MyApp", "Prod"])).toBeUndefined();
+    });
+
+    it("'deployment delete-release' with an extra argument reports too many", () => {
+      parseArgs(["deployment", "delete-release", "MyApp", "Prod", "v4", "v5"]);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Too many non-option arguments"));
+    });
+
     it("'deployment list <appName>' defaults format=table, displayKeys=false", () => {
       const cmd = parseArgs(["deployment", "list", "MyApp"]);
       expect(cmd.type).toBe(CommandType.deploymentList);

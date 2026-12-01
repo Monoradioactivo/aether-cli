@@ -370,6 +370,31 @@ function deploymentHistoryClear(commandName: string, yargs: yargs.Argv): void {
   addCommonConfiguration(yargs);
 }
 
+function deploymentReleaseDelete(commandName: string, yargs: yargs.Argv): void {
+  isValidCommand = true;
+  yargs
+    .usage(
+      USAGE_PREFIX +
+        " deployment " +
+        commandName +
+        " <appName> <deploymentName> <label> [options]\n\n" +
+        "Permanently deletes one release. The release must be disabled and must not be the newest of its deployment. " +
+        "The server also refuses a release that still decides what one binary version receives. " +
+        "You need the Owner or Admin role on the app, and an API key also needs the apps scope."
+    )
+    .demand(3, 3)
+    .example(
+      "deployment " + commandName + " MyApp MyDeployment v4",
+      'Deletes release v4 from deployment "MyDeployment" of app "MyApp", after asking for confirmation'
+    )
+    .example(
+      "deployment " + commandName + " MyApp MyDeployment v4 --force",
+      "Deletes the release without asking, as non-interactive mode requires"
+    );
+
+  addCommonConfiguration(yargs);
+}
+
 function deploymentList(commandName: string, yargs: yargs.Argv): void {
   isValidCommand = true;
   yargs
@@ -651,6 +676,9 @@ yargs
       })
       .command("clear", "Clear the release history associated with a deployment", (yargs: yargs.Argv) =>
         deploymentHistoryClear("clear", yargs)
+      )
+      .command("delete-release", "Delete one disabled release from a deployment", (yargs: yargs.Argv) =>
+        deploymentReleaseDelete("delete-release", yargs)
       )
       .command("remove", "Remove a deployment from an app", (yargs: yargs.Argv) => deploymentRemove("remove", yargs))
       .command("rm", "Remove a deployment from an app", (yargs: yargs.Argv) => deploymentRemove("rm", yargs))
@@ -1448,6 +1476,18 @@ export function createCommand(): cli.ICommand {
 
               deploymentHistoryClearCommand.appName = arg2;
               deploymentHistoryClearCommand.deploymentName = arg3;
+            }
+            break;
+
+          case "delete-release":
+            if (arg2 && arg3 && isDefined(arg4)) {
+              cmd = { type: cli.CommandType.deploymentReleaseDelete };
+
+              const deploymentReleaseDeleteCommand = <cli.IDeploymentReleaseDeleteCommand>cmd;
+
+              deploymentReleaseDeleteCommand.appName = arg2;
+              deploymentReleaseDeleteCommand.deploymentName = arg3;
+              deploymentReleaseDeleteCommand.label = arg4;
             }
             break;
 

@@ -30,6 +30,7 @@ export enum CommandType {
   deploymentHistoryClear,
   deploymentList,
   deploymentMetrics,
+  deploymentReleaseDelete,
   deploymentRemove,
   deploymentRename,
   login,
@@ -164,6 +165,12 @@ export interface IDeploymentAddCommand extends ICommand {
 export interface IDeploymentHistoryClearCommand extends ICommand {
   appName: string;
   deploymentName: string;
+}
+
+export interface IDeploymentReleaseDeleteCommand extends ICommand {
+  appName: string;
+  deploymentName: string;
+  label: string;
 }
 
 export interface IDeploymentHistoryCommand extends ICommand {
