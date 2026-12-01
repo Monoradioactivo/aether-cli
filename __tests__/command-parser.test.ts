@@ -458,6 +458,12 @@ describe("command-parser", () => {
       expect(cmd.deploymentName).toBe("Prod");
     });
 
+    it.each(["1.10", "1.0", "007", "1e3", "0x10"])("'deployment clear' keeps the name %s as typed", (name) => {
+      const cmd = parseArgs(["deployment", "clear", name, name]);
+      expect(cmd.appName).toBe(name);
+      expect(cmd.deploymentName).toBe(name);
+    });
+
     it("'deployment list <appName>' defaults format=table, displayKeys=false", () => {
       const cmd = parseArgs(["deployment", "list", "MyApp"]);
       expect(cmd.type).toBe(CommandType.deploymentList);
@@ -753,6 +759,10 @@ describe("command-parser", () => {
   });
 
   describe("release", () => {
+    it.each(["1.10", "1", "1.0"])("'release <app> <pkg> %s' keeps the version as typed", (version) => {
+      expect(parseArgs(["release", "MyApp", "./bundle.js", version]).appStoreVersion).toBe(version);
+    });
+
     it("'release <app> <pkg> <version>' defaults --deploymentName to Staging", () => {
       const cmd = parseArgs(["release", "MyApp", "./bundle.js", "1.0.0"]);
       expect(cmd.type).toBe(CommandType.release);
