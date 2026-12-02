@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.15.0...v0.16.0) (2026-12-02)
+
+
+### Features
+
+* **mcp:** pin @aetherpush/mcp 0.7.0 with write tools ([#228](https://github.com/Monoradioactivo/aether-cli/issues/228)) ([dab7943](https://github.com/Monoradioactivo/aether-cli/commit/dab7943359bd2b2b6011e56f98a930061d6648f7))
+
 ## [0.15.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.14.2...v0.15.0) (2026-12-01)
 
 
