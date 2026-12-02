@@ -40,9 +40,12 @@
       "groupName": "weekly updates"
     },
     {
-      "description": "Open an @aetherpush/mcp bump on the first Renovate run after it is published, as its own pull request. No cooldown: this is our own release. fix, so the bump cuts a CLI release and aether mcp users get it",
+      "description": "A patch of @aetherpush/mcp changes no tool contract, so Renovate opens it as its own fix pull request on the first run after publish, with no cooldown",
       "matchDepNames": [
         "@aetherpush/mcp"
+      ],
+      "matchUpdateTypes": [
+        "patch"
       ],
       "semanticCommitType": "fix",
       "schedule": [
@@ -52,14 +55,21 @@
       "prPriority": 10
     },
     {
-      "description": "A new major of @aetherpush/mcp changes the tool contract that aether mcp serves, so it reaches the CLI through a brief that writes the CLI's breaking change, never through Renovate",
+      "description": "A minor or major of @aetherpush/mcp can add or change tools that aether mcp serves, so it waits for approval on the Dependency Dashboard and ships as feat",
       "matchDepNames": [
         "@aetherpush/mcp"
       ],
       "matchUpdateTypes": [
+        "minor",
         "major"
       ],
-      "enabled": false
+      "semanticCommitType": "feat",
+      "dependencyDashboardApproval": true,
+      "schedule": [
+        "at any time"
+      ],
+      "minimumReleaseAge": null,
+      "prPriority": 10
     },
     {
       "description": "chalk v5+ is ESM-only; the CLI builds as CommonJS with moduleResolution node, so majors wait for an ESM migration brief rather than Renovate",

@@ -12,8 +12,18 @@ const CLI_MANIFEST = require("../../package.json");
 const MCP_MANIFEST_PATH = require.resolve("@aetherpush/mcp/package.json");
 const MCP_MANIFEST = require(MCP_MANIFEST_PATH);
 const MCP_BIN = path.join(path.dirname(MCP_MANIFEST_PATH), MCP_MANIFEST.bin["aether-mcp"]);
-const TOOL_NAMES = ["list_apps", "get_live_release", "list_release_history", "get_release_health", "preview_rollback"];
-const TOOL_CONTRACT_SHA256 = "4042e429088824522fbb65277ec01db0beb53959a80408de9ccbaced078c85cc";
+const TOOL_NAMES = [
+  "list_apps",
+  "get_live_release",
+  "list_release_history",
+  "get_release_health",
+  "preview_rollback",
+  "get_access",
+  "rollback_release",
+  "promote_release",
+  "update_release",
+];
+const TOOL_CONTRACT_SHA256 = "b0e7efd23f3f056dbdee72e92e08714649f9adf8853aad872958cc976ba470ae";
 const KEY = "aether_sk_live_binTestKey42";
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
 
@@ -139,7 +149,7 @@ describe("aether mcp from the built bin", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toBe("");
     expect(result.stderr).toMatch(/AETHER_API_URL is set but aether mcp reads AETHER_MCP_API_URL only/);
-    expect(result.stderr).toContain(`serving read-only tools for ${new URL(DEFAULT_AETHER_SERVER_URL).origin} `);
+    expect(result.stderr).toContain(`serving tools for ${new URL(DEFAULT_AETHER_SERVER_URL).origin} `);
   });
 
   test("the CLI pins one exact @aetherpush/mcp version and runs that copy", () => {
