@@ -28,6 +28,7 @@ env:
   GATE_CONTEXT: Release auto-merge gate
   GATE_SCRIPT: scripts/check-release-auto-merge.mjs
   RECHECK_LABEL: release-gate-recheck
+  STALLED_ARM_MINUTES: "15"
 
 jobs:
   gate:
@@ -175,12 +176,17 @@ jobs:
         if: steps.required.outputs.required == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          CHECKS_TOKEN: ${{ github.token }}
           PR: ${{ steps.pr.outputs.number }}
+          EVENT: ${{ github.event_name }}
+          EVALUATED_HEAD: ${{ steps.gate.outputs.head }}
+          WEBHOOK_URL: ${{ secrets.DISCORD_OPS_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           facts() {
             gh pr view "$PR" --repo "$GITHUB_REPOSITORY" \
-              --json state,mergeStateStatus,autoMergeRequest \
-              --jq '[.state, .mergeStateStatus, (.autoMergeRequest != null)] | @tsv'
+              --json state,mergeStateStatus,autoMergeRequest,headRefOid \
+              --jq '[.state, .mergeStateStatus, (.autoMergeRequest != null), (.autoMergeRequest.enabledAt // ""), .headRefOid] | @tsv'
           }
 
           settled_elsewhere() {
@@ -200,14 +206,111 @@ jobs:
             return 1
           }
 
+          recovery_settled() {
+            if ! SETTLED=$(facts); then
+              if [ "$DISARMED" = "true" ]; then
+                echo "::warning::Could not re-read #$PR after this run disarmed it and GitHub refused the merge."
+                return 1
+              fi
+              echo "::warning::Could not re-read #$PR after GitHub refused the merge; this run leaves it as it is and the next run tries again."
+              return 0
+            fi
+            SETTLED_STATE=$(printf '%s' "$SETTLED" | cut -f1)
+            SETTLED_STATUS=$(printf '%s' "$SETTLED" | cut -f2)
+            SETTLED_ENABLED_AT=$(printf '%s' "$SETTLED" | cut -f4)
+            SETTLED_HEAD=$(printf '%s' "$SETTLED" | cut -f5)
+            if [ "$SETTLED_STATE" = "MERGED" ]; then
+              echo "result=merged" >> "$GITHUB_OUTPUT"
+              echo "Left #$PR alone: it merged while this run was recovering its stalled arm." >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            if [ "$SETTLED_STATE" != "OPEN" ] || [ "$SETTLED_HEAD" != "$EVALUATED_HEAD" ]; then
+              echo "Left #$PR alone: it is $SETTLED_STATE at head $SETTLED_HEAD, not the head $EVALUATED_HEAD this run evaluated." >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            if [ -n "$SETTLED_ENABLED_AT" ] && [ "$SETTLED_ENABLED_AT" != "$ENABLED_AT" ]; then
+              echo "result=auto" >> "$GITHUB_OUTPUT"
+              echo "Left #$PR alone: another run armed it again at $SETTLED_ENABLED_AT." >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            if [ "$SETTLED_STATUS" != "CLEAN" ] && [ "$DISARMED" != "true" ]; then
+              echo "Left #$PR alone: GitHub refused the merge and it is now $SETTLED_STATUS, so the next run decides again." >> "$GITHUB_STEP_SUMMARY"
+              return 0
+            fi
+            return 1
+          }
+
+          stalled_since() {
+            LAST_CHECK=$(GH_TOKEN="$CHECKS_TOKEN" gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/check-runs?per_page=100" \
+              --jq '[.check_runs[].completed_at // empty] | max // ""') || return 1
+            jq -rn --arg armed "$ENABLED_AT" --arg checked "$LAST_CHECK" --arg limit "$STALLED_ARM_MINUTES" '
+              def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
+              ([$armed, $checked] | map(select(. != "") | epoch) | max) as $since
+              | if (now - $since) >= (($limit | tonumber) * 60) then ($since | todate) else empty end'
+          }
+
+          notify_ops() {
+            if [ -z "$WEBHOOK_URL" ]; then
+              echo "::warning::DISCORD_OPS_WEBHOOK_URL is not set, so the ops channel was not told: $1"
+              return 1
+            fi
+            PAYLOAD=$(jq -n --arg text "$1" '{content: $text, allowed_mentions: {parse: []}}')
+            if ! curl --fail --silent --show-error --max-time 20 --output /dev/null --write-out 'Discord answered %{http_code}\n' \
+              -H 'Content-Type: application/json' -H 'User-Agent: AetherOps/1.0' \
+              --data "$PAYLOAD" "${WEBHOOK_URL}?wait=true"; then
+              echo "::warning::The ops channel could not be reached: $1"
+              return 1
+            fi
+          }
+
           CURRENT=$(facts)
           PR_STATE=$(printf '%s' "$CURRENT" | cut -f1)
           STATUS=$(printf '%s' "$CURRENT" | cut -f2)
           ARMED=$(printf '%s' "$CURRENT" | cut -f3)
+          ENABLED_AT=$(printf '%s' "$CURRENT" | cut -f4)
+          HEAD_SHA=$(printf '%s' "$CURRENT" | cut -f5)
 
           if [ "$PR_STATE" != "OPEN" ]; then
             echo "Nothing to arm on #$PR: it is $PR_STATE." >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          if [ "$ARMED" = "true" ] && [ "$STATUS" = "CLEAN" ] && [ "$EVENT" != "pull_request" ]; then
+            if [ -z "$EVALUATED_HEAD" ] || [ "$HEAD_SHA" != "$EVALUATED_HEAD" ]; then
+              echo "::warning::#$PR is armed and CLEAN at head $HEAD_SHA, but this run evaluated ${EVALUATED_HEAD:-no head}; its arm is left as it is."
+            elif ! SINCE=$(stalled_since); then
+              echo "::warning::Could not tell how long #$PR has been armed and CLEAN (armed at ${ENABLED_AT:-an unknown time}); its arm is left as it is."
+            elif [ -n "$SINCE" ]; then
+              STALL="#$PR in $GITHUB_REPOSITORY has been armed since $ENABLED_AT and green since at least $SINCE without GitHub merging it"
+              DISARMED=false
+              if gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$EVALUATED_HEAD"; then
+                echo "result=merged" >> "$GITHUB_OUTPUT"
+                echo "Merged release pull request $STALL; the gate merged it directly." >> "$GITHUB_STEP_SUMMARY"
+                notify_ops "Release pull request $STALL, so the release gate merged it directly: $RUN_URL" || true
+                exit 0
+              fi
+              recovery_settled && exit 0
+              if gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto; then
+                DISARMED=true
+              else
+                recovery_settled && exit 0
+              fi
+              if gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --squash --match-head-commit "$EVALUATED_HEAD"; then
+                echo "result=merged" >> "$GITHUB_OUTPUT"
+                echo "Merged release pull request $STALL; the gate disarmed it and merged it directly." >> "$GITHUB_STEP_SUMMARY"
+                notify_ops "Release pull request $STALL, so the release gate disarmed it and merged it directly: $RUN_URL" || true
+                exit 0
+              fi
+              recovery_settled && exit 0
+              echo "result=stalled" >> "$GITHUB_OUTPUT"
+              echo "::error::Release pull request $STALL, and the gate could not merge it either."
+              if notify_ops "Release pull request $STALL, and the release gate could not merge it; it needs a person: $RUN_URL"; then
+                TOLD="the ops channel was told"
+              else
+                TOLD="the ops channel could not be told"
+              fi
+              echo "Could not merge release pull request $STALL; $TOLD." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
           fi
           if [ "$ARMED" = "true" ]; then
             echo "result=auto" >> "$GITHUB_OUTPUT"
