@@ -2585,6 +2585,104 @@ describe("command-executor", () => {
         expect(stderrMessages.some((m) => m.includes(afterStart))).toBe(true);
       });
     });
+
+    describe("iOS binary version from the Xcode project", () => {
+      const fixtureXcodeProject = path.join(__dirname, "fixtures", "TestApp", "iOS", "TestApp.xcodeproj");
+      const plistDeferringToXcode = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        "  <key>CFBundleShortVersionString</key>",
+        "  <string>$(MARKETING_VERSION)</string>",
+        "</dict>",
+        "</plist>",
+        "",
+      ].join("\n");
+      let cwd: string;
+      let previousCwd: string;
+
+      function releaseReactCommand(overrides: Partial<cli.IReleaseReactCommand> = {}): cli.IReleaseReactCommand {
+        return {
+          type: cli.CommandType.releaseReact,
+          appName: "MyApp",
+          deploymentName: "Production",
+          platform: "ios",
+          privateKeyPath: null,
+          outputDir: path.join(cwd, "CodePush"),
+          description: "first release",
+          disabled: false,
+          mandatory: false,
+          rollout: 100,
+          noDuplicateReleaseError: false,
+          useHermes: false,
+          ...overrides,
+        } as cli.IReleaseReactCommand;
+      }
+
+      function loggedMessages(): string[] {
+        return [...consoleLogSpy.mock.calls, ...consoleErrorSpy.mock.calls].map((c) => String(c[0]));
+      }
+
+      beforeEach(() => {
+        cwd = fs.mkdtempSync(path.join(os.tmpdir(), "aether-rr-xcode-"));
+        previousCwd = process.cwd();
+        writeReactNativeCwd(cwd);
+        fs.writeFileSync(path.join(cwd, "index.ios.js"), "console.log('test');");
+        fs.mkdirSync(path.join(cwd, "ios", "TestApp"), { recursive: true });
+        fs.writeFileSync(path.join(cwd, "ios", "TestApp", "Info.plist"), plistDeferringToXcode);
+        process.chdir(cwd);
+        mockBundleSpawn();
+        mockSdkMethods.getDeployment.mockResolvedValue({ name: "Production" });
+        mockSdkMethods.isAuthenticated.mockResolvedValue(true);
+        mockSdkMethods.release.mockResolvedValue(pkg);
+      });
+
+      afterEach(() => {
+        process.chdir(previousCwd);
+        fs.rmSync(cwd, { recursive: true, force: true });
+      });
+
+      it("releases with MARKETING_VERSION from ios/<name>.xcodeproj when Info.plist defers to it", async () => {
+        fs.mkdirSync(path.join(cwd, "ios", "TestApp.xcodeproj"), { recursive: true });
+        fs.copyFileSync(
+          path.join(fixtureXcodeProject, "project.pbxproj"),
+          path.join(cwd, "ios", "TestApp.xcodeproj", "project.pbxproj")
+        );
+
+        await executor.releaseReact(releaseReactCommand());
+
+        expect(mockSdkMethods.release).toHaveBeenCalledTimes(1);
+        expect(mockSdkMethods.release.mock.calls[0][3]).toBe("1.0");
+        const pbxprojPath = path.join("ios", "TestApp.xcodeproj", "project.pbxproj");
+        expect(loggedMessages().some((m) => m.includes(`Using the target binary version value "1.0" from "${pbxprojPath}"`))).toBe(true);
+      });
+
+      it("reads the version for an explicit --xcodeProjectFile, build configuration and target", async () => {
+        await executor.releaseReact(
+          releaseReactCommand({ xcodeProjectFile: fixtureXcodeProject, buildConfigurationName: "Release", xcodeTargetName: "HelloWorld" })
+        );
+
+        expect(mockSdkMethods.release).toHaveBeenCalledTimes(1);
+        expect(mockSdkMethods.release.mock.calls[0][3]).toBe("1.0");
+      });
+
+      it("refuses to release when the named build configuration is not in the project", async () => {
+        await expect(
+          executor.releaseReact(
+            releaseReactCommand({ xcodeProjectFile: fixtureXcodeProject, buildConfigurationName: "Staging", xcodeTargetName: "HelloWorld" })
+          )
+        ).rejects.toThrow(/"MARKETING_VERSION" key in the ".*project\.pbxproj" file needs to specify a valid semver string/);
+        expect(mockSdkMethods.release).not.toHaveBeenCalled();
+      });
+
+      it("refuses to release when the named target is not in the project", async () => {
+        await expect(
+          executor.releaseReact(releaseReactCommand({ xcodeProjectFile: fixtureXcodeProject, xcodeTargetName: "Missing" }))
+        ).rejects.toThrow(/"MARKETING_VERSION" key in the ".*project\.pbxproj" file needs to specify a valid semver string/);
+        expect(mockSdkMethods.release).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe("session / whoami", () => {
