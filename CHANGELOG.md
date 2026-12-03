@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.0...v0.16.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **deps:** move xcode to 4.0.0 so installs no longer pull uuid 7 ([#235](https://github.com/Monoradioactivo/aether-cli/issues/235)) ([7fb83fc](https://github.com/Monoradioactivo/aether-cli/commit/7fb83fc0cc8081b0614ef202fdc6a659558f9d82))
+
 ## [0.16.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.15.0...v0.16.0) (2026-12-02)
 
 
