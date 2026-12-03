@@ -1230,19 +1230,32 @@ function assertArmSurvivesAParallelRun(body) {
     /if \[ "\$ARMED" = "true" \]; then\n\s*echo "result=auto" >> "\$GITHUB_OUTPUT"/,
     "the arm step does not leave a pull request another run already armed alone, so the loser of the race calls gh pr merge --auto on an armed pull request",
   );
-  const merges = body.split("\n").filter((candidate) => candidate.includes("gh pr merge"));
-  for (const line of merges) {
+  const lines = body.split("\n");
+  const mergeIndexes = [];
+  lines.forEach((candidate, index) => {
+    if (!candidate.includes("gh pr merge")) return;
+    if (candidate.includes("--disable-auto")) {
+      assert.match(
+        candidate,
+        /^\s*if\s+(!\s+)?gh pr merge/,
+        `the arm step runs \`${candidate.trim()}\` outside an if, so a refused disarm fails the step instead of re-reading the pull request`,
+      );
+      return;
+    }
     assert.match(
-      line,
+      candidate,
       /^\s*if\s+gh pr merge/,
-      `the arm step runs \`${line.trim()}\` outside an if, so a refusal from a race it cannot see fails the step instead of re-reading the pull request`,
+      `the arm step runs \`${candidate.trim()}\` outside an if, so a refusal from a race it cannot see fails the step instead of re-reading the pull request`,
     );
-  }
-  assert.equal(
-    body.split("\n").filter((candidate) => /^\s*settled_elsewhere && exit 0$/.test(candidate)).length,
-    merges.length,
-    "a gh pr merge call in the arm step has no re-read behind it, so its refusal reds the step even when another run merged or armed the pull request a second earlier",
-  );
+    mergeIndexes.push(index);
+  });
+  mergeIndexes.forEach((start, position) => {
+    const end = position + 1 < mergeIndexes.length ? mergeIndexes[position + 1] : lines.length;
+    assert.ok(
+      lines.slice(start + 1, end).some((candidate) => /^\s*(settled_elsewhere|recovery_settled) && exit 0$/.test(candidate)),
+      "a gh pr merge call in the arm step has no re-read behind it, so its refusal reds the step even when another run merged or armed the pull request a second earlier",
+    );
+  });
 }
 
 function assertFailureDisarmSparesAnotherRunsArm(workflow = gateWorkflowSource()) {
@@ -1331,6 +1344,333 @@ test("a disarm-on-failure that fires before this run armed anything fails that c
     "if: failure() && steps.pr.outputs.number != ''",
   );
   assert.throws(() => assertFailureDisarmSparesAnotherRunsArm(planted), /still disarms/);
+});
+
+const ARM_STEP_PR = "225";
+const ARM_STEP_WEBHOOK = "https://discord.test/ops-hook";
+
+const ARM_STEP_GH_SHIM = [
+  "#!/bin/sh",
+  'printf "gh %s\\n" "$*" >> "$SHIM_DIR/calls"',
+  'JQ=""',
+  'PREVIOUS=""',
+  'for ARG in "$@"; do',
+  '  if [ "$PREVIOUS" = "--jq" ]; then JQ="$ARG"; fi',
+  '  PREVIOUS="$ARG"',
+  "done",
+  'case "$1 $2" in',
+  '  "pr view")',
+  '    n=$(cat "$SHIM_DIR/view-count" 2>/dev/null || echo 0)',
+  "    n=$((n + 1))",
+  '    echo "$n" > "$SHIM_DIR/view-count"',
+  '    VIEW="$SHIM_DIR/view-last"',
+  '    if [ -f "$SHIM_DIR/view-$n" ]; then VIEW="$SHIM_DIR/view-$n"; fi',
+  '    jq -r "$JQ" "$VIEW"',
+  "    exit $?",
+  "    ;;",
+  '  "pr merge")',
+  '    case " $* " in *" --disable-auto "*) exit "${SHIM_DISARM_EXIT:-0}" ;; esac',
+  '    m=$(cat "$SHIM_DIR/merge-count" 2>/dev/null || echo 0)',
+  "    m=$((m + 1))",
+  '    echo "$m" > "$SHIM_DIR/merge-count"',
+  '    if [ -f "$SHIM_DIR/merge-exit-$m" ]; then exit "$(cat "$SHIM_DIR/merge-exit-$m")"; fi',
+  "    exit 0",
+  "    ;;",
+  '  "api repos/"*)',
+  '    case "$2" in',
+  '      *"/commits/$SHIM_CHECKED_SHA/check-runs"*)',
+  '        if [ "$GH_TOKEN" != "$SHIM_CHECKS_TOKEN" ]; then echo "shim: check runs read with the wrong token" >&2; exit 1; fi',
+  '        if [ "$SHIM_CHECKS_FAIL" = "1" ]; then echo "shim: refusing check runs" >&2; exit 1; fi',
+  '        jq -r "$JQ" "$SHIM_DIR/check-runs"',
+  "        exit $?",
+  "        ;;",
+  "    esac",
+  "    ;;",
+  "esac",
+  'echo "unexpected gh: $*" >&2',
+  "exit 1",
+  "",
+].join("\n");
+
+const ARM_STEP_CURL_SHIM = [
+  "#!/bin/sh",
+  'printf "curl %s\\n" "$(printf "%s " "$@" | tr "\\n" " ")" >> "$SHIM_DIR/calls"',
+  'exit "${SHIM_CURL_EXIT:-0}"',
+  "",
+].join("\n");
+
+function stepRunScript(name, source = gateWorkflowSource()) {
+  const lines = gateStepBody(name, source).split("\n");
+  const start = lines.findIndex((line) => line.trim() === "run: |");
+  assert.notEqual(start, -1, `the '${name}' step has no run block`);
+  const script = lines.slice(start + 1);
+  const indent = Math.min(...script.filter((line) => line.trim() !== "").map((line) => line.search(/\S/)));
+  return script.map((line) => line.slice(indent)).join("\n");
+}
+
+function workflowEnvValue(key, source = gateWorkflowSource()) {
+  const match = source.match(new RegExp(`^  ${key}: "?([^"\\n]*)"?$`, "m"));
+  assert.ok(match, `the gate workflow sets no ${key}`);
+  return match[1];
+}
+
+function minutesAgo(minutes) {
+  return new Date(Date.now() - minutes * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function prFacts({ state = "OPEN", status = "CLEAN", armed = true, enabledAt = minutesAgo(120), head = HEAD_SHA } = {}) {
+  return JSON.stringify({
+    state,
+    mergeStateStatus: status,
+    autoMergeRequest: armed ? { enabledAt, mergeMethod: "SQUASH" } : null,
+    headRefOid: head,
+  });
+}
+
+function checkRuns(lastCheck) {
+  return JSON.stringify({
+    total_count: 3,
+    check_runs: [
+      { name: "Release auto-merge gate", completed_at: minutesAgo(240) },
+      { name: REQUIRED_TEST_CHECK, completed_at: lastCheck },
+      { name: "still running", completed_at: null },
+    ],
+  });
+}
+
+function runArmStep({ views, mergeExits = [], disarmExit = 0, curlExit = 0, event = "schedule", evaluatedHead = HEAD_SHA, lastCheck = minutesAgo(118), checksFail = false, webhook = ARM_STEP_WEBHOOK }) {
+  const dir = mkdtempSync(join(tmpdir(), "release-gate-arm-"));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "gh"), ARM_STEP_GH_SHIM, { mode: 0o755 });
+  writeFileSync(join(bin, "curl"), ARM_STEP_CURL_SHIM, { mode: 0o755 });
+  writeFileSync(join(dir, "calls"), "");
+  writeFileSync(join(dir, "check-runs"), checkRuns(lastCheck));
+  views.forEach((view, index) => writeFileSync(join(dir, `view-${index + 1}`), `${view}\n`));
+  writeFileSync(join(dir, "view-last"), `${views[views.length - 1]}\n`);
+  mergeExits.forEach((code, index) => writeFileSync(join(dir, `merge-exit-${index + 1}`), String(code)));
+  const script = join(dir, "arm-step.sh");
+  writeFileSync(script, stepRunScript("Arm the merge"));
+  const output = join(dir, "github_output");
+  const summary = join(dir, "step_summary");
+  writeFileSync(output, "");
+  writeFileSync(summary, "");
+
+  const result = spawnSync("bash", ["-e", script], {
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      SHIM_DIR: dir,
+      SHIM_DISARM_EXIT: String(disarmExit),
+      SHIM_CURL_EXIT: String(curlExit),
+      SHIM_CHECKED_SHA: HEAD_SHA,
+      SHIM_CHECKS_TOKEN: CHECKS_TOKEN,
+      SHIM_CHECKS_FAIL: checksFail ? "1" : "0",
+      GITHUB_REPOSITORY: REPO,
+      GITHUB_OUTPUT: output,
+      GITHUB_STEP_SUMMARY: summary,
+      GH_TOKEN: APP_TOKEN,
+      CHECKS_TOKEN,
+      PR: ARM_STEP_PR,
+      EVENT: event,
+      EVALUATED_HEAD: evaluatedHead,
+      WEBHOOK_URL: webhook,
+      RUN_URL: "https://github.com/Monoradioactivo/release-gate-fixture/actions/runs/1",
+      STALLED_ARM_MINUTES: workflowEnvValue("STALLED_ARM_MINUTES"),
+    },
+    encoding: "utf8",
+    timeout: SPAWN_TIMEOUT_MS,
+  });
+  assert.equal(result.error, undefined, `the arm step could not be spawned: ${result.error && result.error.message}`);
+  assert.doesNotMatch(result.stderr, /unexpected gh:/, `the arm step asked the shim something it does not answer: ${result.stderr}`);
+  const calls = readFileSync(join(dir, "calls"), "utf8").split("\n").filter(Boolean);
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    output: readFileSync(output, "utf8"),
+    summary: readFileSync(summary, "utf8"),
+    merges: calls.filter((call) => call.startsWith("gh pr merge") && !call.includes("--disable-auto")),
+    disarms: calls.filter((call) => call.startsWith("gh pr merge") && call.includes("--disable-auto")),
+    posts: calls.filter((call) => call.startsWith("curl ")),
+  };
+}
+
+const PINNED_MERGE = `gh pr merge ${ARM_STEP_PR} --repo ${REPO} --squash --match-head-commit ${HEAD_SHA}`;
+
+test("a scheduled run merges an armed, CLEAN release pull request whose arm stalled, pinned to the head it evaluated, and tells the ops channel", () => {
+  const run = runArmStep({ views: [prFacts()] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, [PINNED_MERGE]);
+  assert.deepEqual(run.disarms, []);
+  assert.match(run.output, /^result=merged$/m);
+  assert.equal(run.posts.length, 1);
+  assert.match(run.posts[0], /merged it directly/);
+  assert.ok(run.posts[0].includes(`${ARM_STEP_WEBHOOK}?wait=true`), run.posts[0]);
+});
+
+test("an arm younger than the stall limit is left for GitHub to fire", () => {
+  const run = runArmStep({ views: [prFacts({ enabledAt: minutesAgo(2) })], lastCheck: minutesAgo(3) });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, []);
+  assert.match(run.output, /^result=auto$/m);
+  assert.deepEqual(run.posts, []);
+});
+
+test("the stall clock starts when the head's checks last finished, not when the arm was placed", () => {
+  const run = runArmStep({ views: [prFacts({ enabledAt: minutesAgo(120) })], lastCheck: minutesAgo(2) });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, []);
+  assert.match(run.output, /^result=auto$/m);
+});
+
+test("a pull request event never recovers an arm, so it cannot race the scheduled run", () => {
+  const run = runArmStep({ views: [prFacts()], event: "pull_request" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, []);
+  assert.deepEqual(run.disarms, []);
+  assert.match(run.output, /^result=auto$/m);
+});
+
+test("a head other than the one the gate evaluated is never merged by the recovery", () => {
+  const moved = runArmStep({ views: [prFacts({ head: MERGE_SHA })] });
+  assert.equal(moved.status, 0, moved.stderr);
+  assert.deepEqual(moved.merges, []);
+  assert.match(moved.stdout, /::warning::/);
+  const unknown = runArmStep({ views: [prFacts()], evaluatedHead: "" });
+  assert.equal(unknown.status, 0, unknown.stderr);
+  assert.deepEqual(unknown.merges, []);
+  assert.match(unknown.stdout, /::warning::/);
+});
+
+test("a merge refused while armed disarms and merges again, still pinned", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts()], mergeExits: [1, 0] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, [PINNED_MERGE, PINNED_MERGE]);
+  assert.equal(run.disarms.length, 1);
+  assert.match(run.output, /^result=merged$/m);
+  assert.equal(run.posts.length, 1);
+  assert.match(run.posts[0], /disarmed it and merged it directly/);
+});
+
+test("a recovery that cannot merge reds the run and tells the ops channel once", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts({ armed: false })], mergeExits: [1, 1] });
+  assert.equal(run.status, 1);
+  assert.equal(run.disarms.length, 1);
+  assert.match(run.output, /^result=stalled$/m);
+  assert.doesNotMatch(run.output, /^result=auto$/m);
+  assert.equal(run.posts.length, 1);
+  assert.match(run.posts[0], /needs a person/);
+});
+
+test("a refused merge on a pull request that merged meanwhile ends green with no disarm and no post", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts({ state: "MERGED" })], mergeExits: [1] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.disarms, []);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.output, /^result=merged$/m);
+});
+
+test("a refused merge after the head moved leaves the pull request to the run for the new head", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts({ head: MERGE_SHA })], mergeExits: [1] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.disarms, []);
+  assert.deepEqual(run.posts, []);
+});
+
+test("an armed release pull request that is not CLEAN is left to its arm", () => {
+  const run = runArmStep({ views: [prFacts({ status: "BLOCKED" })] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, []);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.output, /^result=auto$/m);
+});
+
+test("an unreadable stall clock leaves the arm alone with a warning", () => {
+  const unreadable = runArmStep({ views: [prFacts()], checksFail: true });
+  assert.equal(unreadable.status, 0, unreadable.stderr);
+  assert.deepEqual(unreadable.merges, []);
+  assert.match(unreadable.stdout, /::warning::Could not tell how long/);
+  const malformed = runArmStep({ views: [prFacts({ enabledAt: "not a time" })] });
+  assert.equal(malformed.status, 0, malformed.stderr);
+  assert.deepEqual(malformed.merges, []);
+  assert.match(malformed.stdout, /::warning::Could not tell how long/);
+});
+
+test("a refused merge on a pull request that stopped being CLEAN keeps its arm and pages nobody", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts({ status: "BEHIND" })], mergeExits: [1] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.disarms, []);
+  assert.deepEqual(run.posts, []);
+});
+
+test("a refused merge whose re-read fails keeps the arm and pages nobody", () => {
+  const run = runArmStep({ views: [prFacts(), "not json"], mergeExits: [1] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.disarms, []);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.stdout, /::warning::Could not re-read/);
+});
+
+test("after this run disarmed, a re-read that is not CLEAN still reds the run and pages", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts({ armed: false, status: "BEHIND" })], mergeExits: [1, 1] });
+  assert.equal(run.status, 1);
+  assert.equal(run.disarms.length, 1);
+  assert.match(run.output, /^result=stalled$/m);
+  assert.equal(run.posts.length, 1);
+  assert.match(run.posts[0], /needs a person/);
+});
+
+test("after this run disarmed, an unreadable re-read still reds the run and pages", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), "not json"], mergeExits: [1, 1] });
+  assert.equal(run.status, 1);
+  assert.match(run.output, /^result=stalled$/m);
+  assert.equal(run.posts.length, 1);
+  assert.match(run.stdout, /::warning::Could not re-read .* after this run disarmed it/);
+});
+
+test("a refused disarm on a pull request that merged meanwhile ends green without a second merge", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts({ state: "MERGED" })], mergeExits: [1], disarmExit: 1 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, [PINNED_MERGE]);
+  assert.equal(run.disarms.length, 1);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.output, /^result=merged$/m);
+});
+
+test("a refused disarm on a pull request still open tries the pinned merge once more", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts()], mergeExits: [1, 0], disarmExit: 1 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.merges, [PINNED_MERGE, PINNED_MERGE]);
+  assert.match(run.output, /^result=merged$/m);
+});
+
+test("a refused merge on a pull request another run armed again is left to that arm", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts({ enabledAt: minutesAgo(1) })], mergeExits: [1] });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.disarms, []);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.output, /^result=auto$/m);
+});
+
+test("a failed recovery whose post is refused says so in the summary", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts({ armed: false })], mergeExits: [1, 1], curlExit: 22 });
+  assert.equal(run.status, 1);
+  assert.match(run.summary, /the ops channel could not be told/);
+  assert.doesNotMatch(run.summary, /the ops channel was told/);
+});
+
+test("a missing ops webhook still reds a recovery that failed", () => {
+  const run = runArmStep({ views: [prFacts(), prFacts(), prFacts({ armed: false })], mergeExits: [1, 1], webhook: "" });
+  assert.equal(run.status, 1);
+  assert.deepEqual(run.posts, []);
+  assert.match(run.stdout, /DISCORD_OPS_WEBHOOK_URL is not set/);
+});
+
+test("an ops channel that refuses the post does not turn a recovered merge red", () => {
+  const run = runArmStep({ views: [prFacts()], curlExit: 22 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.output, /^result=merged$/m);
+  assert.match(run.stdout, /ops channel could not be reached/);
 });
 
 test("label-actor allowlist is code-only and not wired to a repository variable", () => {
