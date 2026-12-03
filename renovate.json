@@ -80,6 +80,16 @@
         "major"
       ],
       "enabled": false
+    },
+    {
+      "description": "plist v4+ is ESM-only; script/command-executor.ts loads it with require() and Jest runs the CLI as CommonJS, so majors wait for an ESM migration brief rather than Renovate",
+      "matchDepNames": [
+        "plist"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "enabled": false
     }
   ],
   "timezone": "America/Mexico_City",
