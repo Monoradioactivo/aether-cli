@@ -98,7 +98,7 @@ jobs:
       id-token: write
     steps:
       - name: Download the package
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: npm-package
 
