@@ -16,6 +16,7 @@ const IN_FLIGHT_POLL_MS = 10000;
 const BLOCKED_CONFIRM_MS = 15000;
 const SERIAL_WAIT_MAX_MS = 2 * 60 * 60 * 1000;
 const COMMENT_PAGES = 10;
+export const READ_RETRY_MS = [1000, 3000, 6000];
 
 const OPEN_PRS_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -221,9 +222,30 @@ function normalizePr(node) {
   };
 }
 
-export function createGitHub({ gh, repository, readToken, updateToken }) {
+const NETWORK_FAILURE = /error connecting to|dial tcp|connection reset|connection refused|i\/o timeout|TLS handshake timeout|unexpected EOF|no such host|Something went wrong while executing your query/i;
+
+export function isTransientReadError(error) {
+  const { kind, status, text } = classifyUpdateError(error);
+  return kind === "transient" && (status !== null || NETWORK_FAILURE.test(text));
+}
+
+function pauseSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+export function createGitHub({ gh, repository, readToken, updateToken, pause = pauseSync }) {
   const [owner, name] = repository.split("/");
-  const read = (args) => gh(args, readToken);
+  const readOnce = (args) => gh(args, readToken);
+  const read = (args) => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return readOnce(args);
+      } catch (error) {
+        if (attempt >= READ_RETRY_MS.length || !isTransientReadError(error)) throw error;
+        pause(READ_RETRY_MS[attempt]);
+      }
+    }
+  };
   const readJson = (args) => JSON.parse(read(args));
   return {
     mainSha: () => read(["api", `repos/${repository}/branches/main`, "--jq", ".commit.sha"]).trim(),
@@ -268,7 +290,7 @@ export function createGitHub({ gh, repository, readToken, updateToken }) {
     mergeStateStatus: (number) =>
       read(["pr", "view", String(number), "--repo", repository, "--json", "mergeStateStatus", "--jq", ".mergeStateStatus"]).trim(),
     headSha: (number) =>
-      read(["pr", "view", String(number), "--repo", repository, "--json", "headRefOid", "--jq", ".headRefOid"]).trim(),
+      readOnce(["pr", "view", String(number), "--repo", repository, "--json", "headRefOid", "--jq", ".headRefOid"]).trim(),
     updateBranch: (number, expectedHeadSha) =>
       gh(
         [

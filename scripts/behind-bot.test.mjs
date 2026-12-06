@@ -17,6 +17,7 @@ import {
   isRenovate,
   markerFor,
   orderCandidates,
+  READ_RETRY_MS,
   requiredCheckState,
   run,
   sameLogin,
@@ -1204,6 +1205,118 @@ test("the GitHub adapter keeps PR data out of argv and uses the App token only f
   assert.equal(seen[2].token, "read");
   assert.equal(seen[3].token, "read");
   assert.match(seen[3].args[1], /per_page=100&page=1$/);
+});
+
+function ghFailure(stderr) {
+  return Object.assign(new Error(`Command failed: gh\n${stderr}`), { status: 1, stderr });
+}
+
+function scriptedGh(outcomes) {
+  const seen = [];
+  const gh = (args, token) => {
+    seen.push({ args, token });
+    const outcome = outcomes[Math.min(seen.length, outcomes.length) - 1];
+    if (outcome instanceof Error) throw outcome;
+    return outcome;
+  };
+  return { gh, seen };
+}
+
+test("a read GitHub answers with a 5xx is retried after a pause and returns the answer that follows", () => {
+  const { gh, seen } = scriptedGh([ghFailure("gh: Server Error (HTTP 502)\n"), ghFailure("gh: Service Unavailable (HTTP 503)\n"), `${MAIN}\n`]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.equal(github.mainSha(), MAIN);
+  assert.equal(seen.length, 3);
+  assert.ok(seen.every((call) => call.token === "read"));
+  assert.deepEqual(pauses, READ_RETRY_MS.slice(0, 2));
+});
+
+test("a read that cannot reach GitHub is retried like a 5xx", () => {
+  const { gh, seen } = scriptedGh([ghFailure("error connecting to api.github.com\n"), "[]"]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.deepEqual(github.openPrs(), []);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(pauses, READ_RETRY_MS.slice(0, 1));
+});
+
+test("a GraphQL read that timed out on GitHub's side is retried although gh prints no HTTP status", () => {
+  const timeout = ghFailure(
+    "gh: Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.\n",
+  );
+  const { gh, seen } = scriptedGh([timeout, "[]"]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.deepEqual(github.openPrs(), []);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(pauses, READ_RETRY_MS.slice(0, 1));
+});
+
+test("a read that keeps failing with a 5xx throws the last error once every retry is spent", () => {
+  const last = ghFailure("gh: Bad Gateway (HTTP 502)\n");
+  const { gh, seen } = scriptedGh([ghFailure("gh: Server Error (HTTP 500)\n"), ghFailure("gh: Server Error (HTTP 502)\n"), ghFailure("gh: Server Error (HTTP 504)\n"), last]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.throws(() => github.mainSha(), (error) => error === last);
+  assert.equal(seen.length, READ_RETRY_MS.length + 1);
+  assert.deepEqual(pauses, READ_RETRY_MS);
+});
+
+test("a read GitHub refuses with a 4xx throws at once without a retry", () => {
+  const refusal = ghFailure("gh: Not Found (HTTP 404)\n");
+  const { gh, seen } = scriptedGh([refusal, `${MAIN}\n`]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.throws(() => github.mainSha(), (error) => error === refusal);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(pauses, []);
+});
+
+test("a read whose gh never ran, or exited on something no retry fixes, throws at once", () => {
+  const spawnError = Object.assign(new Error("spawnSync gh ENOENT"), { code: "ENOENT", status: null, stderr: "" });
+  const failures = [
+    spawnError,
+    ghFailure("failed to parse jq expression (line 1, column 3)\n"),
+    ghFailure("GraphQL: Could not resolve to a PullRequest with the number of 7. (repository.pullRequest)\n"),
+    ghFailure("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.\n"),
+  ];
+  for (const failure of failures) {
+    const { gh, seen } = scriptedGh([failure, `${MAIN}\n`]);
+    const pauses = [];
+    const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+    assert.throws(() => github.mainSha(), (error) => error === failure);
+    assert.equal(seen.length, 1, failure.message);
+    assert.deepEqual(pauses, []);
+  }
+});
+
+test("the head read polled after an update is never retried, so its loop keeps its own pace", () => {
+  const { gh, seen } = scriptedGh([ghFailure("gh: Server Error (HTTP 502)\n"), "h7\n"]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.throws(() => github.headSha(7), /HTTP 502/);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].token, "read");
+  assert.deepEqual(pauses, []);
+});
+
+test("a write that fails with a 5xx is never retried", () => {
+  const { gh, seen } = scriptedGh([ghFailure("gh: Server Error (HTTP 502)\n"), ghFailure("gh: Server Error (HTTP 502)\n"), ""]);
+  const pauses = [];
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app", pause: (ms) => pauses.push(ms) });
+  assert.throws(() => github.updateBranch(7, "a".repeat(40)), /HTTP 502/);
+  assert.throws(() => github.comment(7, "hello"), /HTTP 502/);
+  assert.equal(seen.length, 2);
+  assert.deepEqual(pauses, []);
+});
+
+test("the default pause between read retries really waits", () => {
+  const { gh } = scriptedGh([ghFailure("gh: Server Error (HTTP 502)\n"), `${MAIN}\n`]);
+  const github = createGitHub({ gh, repository: REPO, readToken: "read", updateToken: "app" });
+  const started = Date.now();
+  assert.equal(github.mainSha(), MAIN);
+  assert.ok(Date.now() - started >= READ_RETRY_MS[0] - 50);
 });
 
 test("the GitHub adapter reads each check run's completion time, app and details link, and each required check's integration", () => {
