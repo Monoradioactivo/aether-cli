@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.1...v0.16.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* **deps:** update dependency @aetherpush/mcp to v0.7.3 ([#227](https://github.com/Monoradioactivo/aether-cli/issues/227)) ([a00918d](https://github.com/Monoradioactivo/aether-cli/commit/a00918dcbd8745db8a15038e29c4b346523b7ad2))
+
 ## [0.16.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.0...v0.16.1) (2026-12-03)
 
 
