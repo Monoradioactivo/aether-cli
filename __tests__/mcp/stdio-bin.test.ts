@@ -23,7 +23,7 @@ const TOOL_NAMES = [
   "promote_release",
   "update_release",
 ];
-const TOOL_CONTRACT_SHA256 = "b0e7efd23f3f056dbdee72e92e08714649f9adf8853aad872958cc976ba470ae";
+const TOOL_CONTRACT_SHA256 = "1270776a13872091b0e12636155742ee593330a5ed81c283fefd45bdaa73cb01";
 const KEY = "aether_sk_live_binTestKey42";
 const META = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
 
