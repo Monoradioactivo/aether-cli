@@ -678,7 +678,6 @@ describe("management-sdk / AccountManager", () => {
 
       fetchSpy.mockResolvedValueOnce(jsonResponse(201, { package: { label: "v9" } }));
 
-      // The temp zip lands at process.cwd() — chdir to sandbox so we can observe and clean.
       const cwdBefore = process.cwd();
       const tmpCwd = path.join(sandbox, "tmpcwd");
       fs.mkdirSync(tmpCwd, { recursive: true });
@@ -688,7 +687,6 @@ describe("management-sdk / AccountManager", () => {
         const result = await sdk.release("MyApp", "Staging", releaseDir, "1.0.0", {});
         expect(result).toEqual({ label: "v9" });
 
-        // The temp zip should have been deleted after upload.
         const leftover = fs.readdirSync(tmpCwd).filter((f) => f.endsWith(".zip"));
         expect(leftover).toEqual([]);
       } finally {
@@ -697,6 +695,44 @@ describe("management-sdk / AccountManager", () => {
 
       const { init } = lastFetchCall(fetchSpy);
       expect(init.body).toBeInstanceOf(FormData);
+    });
+
+    it("release omits .DS_Store and __MACOSX entries from the zip", async () => {
+      const sdk = newSdk();
+      const releaseDir = path.join(sandbox, "rel-ignore-" + crypto.randomBytes(3).toString("hex"));
+      fs.mkdirSync(path.join(releaseDir, "__MACOSX"), { recursive: true });
+      fs.writeFileSync(path.join(releaseDir, "index.js"), "console.log('a')");
+      fs.writeFileSync(path.join(releaseDir, ".DS_Store"), "junk");
+      fs.writeFileSync(path.join(releaseDir, "__MACOSX", "junk"), "junk");
+
+      let uploadedZip: Buffer | null = null;
+      fetchSpy.mockImplementationOnce(async (_url: string, init: any) => {
+        const form = init.body as FormData;
+        const pkg = form.get("package") as Blob;
+        uploadedZip = Buffer.from(await pkg.arrayBuffer());
+        return jsonResponse(201, { package: { label: "v10" } });
+      });
+
+      const cwdBefore = process.cwd();
+      const tmpCwd = path.join(sandbox, "tmpcwd-ignore");
+      fs.mkdirSync(tmpCwd, { recursive: true });
+      process.chdir(tmpCwd);
+
+      try {
+        await sdk.release("MyApp", "Staging", releaseDir, "1.0.0", {});
+      } finally {
+        process.chdir(cwdBefore);
+      }
+
+      expect(uploadedZip).not.toBeNull();
+      const zipPath = path.join(sandbox, "uploaded-ignore.zip");
+      fs.writeFileSync(zipPath, uploadedZip as Buffer);
+      const listing = require("child_process").spawnSync("unzip", ["-Z1", zipPath], { encoding: "utf8" });
+      expect(listing.status).toBe(0);
+      const entries = listing.stdout.split("\n").filter(Boolean);
+      expect(entries.some((e: string) => e.includes("index.js"))).toBe(true);
+      expect(entries.some((e: string) => e.includes(".DS_Store"))).toBe(false);
+      expect(entries.some((e: string) => e.includes("__MACOSX"))).toBe(false);
     });
 
     it("release deletes the temp zip even when the upload fails", async () => {

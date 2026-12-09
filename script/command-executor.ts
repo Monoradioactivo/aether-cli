@@ -16,7 +16,7 @@ import * as semver from "semver";
 const Table = require("cli-table");
 import wordwrap = require("wordwrap");
 import * as cli from "../script/types/cli";
-import sign from "./sign";
+import sign, { normalizePrivateKeyPaths, validateSigningKeys } from "./sign";
 const xcode = require("xcode");
 import {
   AetherError,
@@ -1934,10 +1934,13 @@ export const release = (command: cli.IReleaseCommand): Promise<Package | void> =
   return sdk
     .isAuthenticated(true)
     .then(async (_isAuth: boolean) => {
-      if (command.privateKeyPath) {
+      const releaseKeyPaths = normalizePrivateKeyPaths(command.privateKeyPath);
+      if (releaseKeyPaths) {
         throwForInvalidSignedReleaseFolder(filePath, isSingleFilePackage);
         progressLog(command, chalk.cyan("\nSigning the release contents:\n"));
-        await sign(command.privateKeyPath, filePath, (message) => progressLog(command, message));
+        await sign(releaseKeyPaths, filePath, (message) => progressLog(command, message), {
+          allowPostQuantumOnly: !!command.allowPostQuantumOnly,
+        });
       }
 
       progressLog(command, "Uploading release package...");
@@ -1986,9 +1989,11 @@ export const releaseReact = (command: cli.IReleaseReactCommand): Promise<void> =
   const platform: string = (command.platform = command.platform.toLowerCase());
   const releaseCommand: cli.IReleaseCommand = <any>command;
   let platformWarnings: PlatformMismatchWarnings | null = null;
+  const signOptions = { allowPostQuantumOnly: !!command.allowPostQuantumOnly };
   return (
-    sdk
-      .getDeployment(command.appName, command.deploymentName)
+    Promise.resolve()
+      .then(() => validateSigningKeys(command.privateKeyPath, signOptions))
+      .then(() => sdk.getDeployment(command.appName, command.deploymentName))
       .then((): any => {
         releaseCommand.package = outputFolder;
 
@@ -2099,10 +2104,11 @@ export const releaseReact = (command: cli.IReleaseReactCommand): Promise<void> =
         }
       })
       .then(async () => {
-        if (command.privateKeyPath) {
+        const reactKeyPaths = normalizePrivateKeyPaths(command.privateKeyPath);
+        if (reactKeyPaths) {
           throwForInvalidSignedReleaseFolder(outputFolder, false);
           progressLog(command, chalk.cyan("\nSigning the bundle:\n"));
-          await sign(command.privateKeyPath, outputFolder, (message) => progressLog(command, message));
+          await sign(reactKeyPaths, outputFolder, (message) => progressLog(command, message), signOptions);
         } else {
           progressLog(command, "private key was not provided");
         }

@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+* **cli:** accept multiple `--privateKeyPath` values and write nested ML-DSA-65 release signatures (`claimVersion` 1.1.0) alongside the existing RSA 1.0.0 path
+
+### Migration
+
+Customers who sign with one RSA key see no change. The CLI still writes 1.0.0 tokens.
+
+To add a post-quantum key, in this order:
+
+1. Generate an ML-DSA-65 key pair.
+2. Sign every release with both keys (`-k rsa.pem -k mldsa.pem`). Installed binaries on `@aetherpush/react-native-code-push` keep working because their published verifiers read the outer RS256 token. No shipped SDK verifies the nested ML-DSA signature until SDK-B.
+3. Before submitting the first binary that holds the ML-DSA public key, publish two dual-signed releases with changed content to every target binary range that binary matches. The second gives the first a rollback target. Re-releasing the same content with only a new signature is refused as a duplicate.
+4. Ship binaries with SDK-B or later and the ML-DSA public key in `AetherAdditionalPublicKeys`, keeping the RSA key in the legacy entry. SDK-A can read the array but cannot verify ML-DSA, so a binary built with it and that key rejects every update.
+
+RSA signing continues for as long as any binary that holds an RSA key is installed. Use `--allowPostQuantumOnly` only for deliberate ML-DSA-only releases; published verifiers reject those today. Signing with an ML-DSA-65 key needs Node.js 24.6.0 or later; RSA-only signing still works on Node 22.
+
 ## [0.16.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.1...v0.16.2) (2026-12-08)
 
 

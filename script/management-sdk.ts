@@ -32,6 +32,7 @@ import {
   readValidationErrors,
 } from "./errors";
 import { throwForInvalidReleaseLabel } from "./utils/release-label";
+import { PackageManifest } from "./hash-utils";
 
 const packageJson = require("../../package.json");
 
@@ -510,7 +511,12 @@ class AccountManager {
     for (const entry of entries) {
       if (entry.isFile()) {
         const parent = (entry as any).parentPath ?? (entry as any).path ?? dir;
-        out.push(path.join(parent, entry.name));
+        const absolutePath = path.join(parent, entry.name);
+        const relativePath = PackageManifest.normalizePath(path.relative(dir, absolutePath));
+        if (PackageManifest.isIgnored(relativePath)) {
+          continue;
+        }
+        out.push(absolutePath);
       }
     }
     return out;

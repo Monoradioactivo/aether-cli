@@ -243,7 +243,8 @@ export interface IReleaseBaseCommand extends ICommand, IPackageInfo {
   appStoreVersion: string;
   deploymentName: string;
   noDuplicateReleaseError?: boolean;
-  privateKeyPath?: string;
+  privateKeyPath?: string | string[];
+  allowPostQuantumOnly?: boolean;
   json?: boolean;
 }
 
