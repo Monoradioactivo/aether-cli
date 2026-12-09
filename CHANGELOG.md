@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.2...v0.17.0) (2026-12-09)
+
+
+### Features
+
+* **cli:** accept multiple signing keys and write nested ML-DSA tokens ([#240](https://github.com/Monoradioactivo/aether-cli/issues/240)) ([52ed9aa](https://github.com/Monoradioactivo/aether-cli/commit/52ed9aaaff08f2a32f5a3da0f1a3b28952455fb7))
+
 ## [Unreleased]
 
 ### Features
