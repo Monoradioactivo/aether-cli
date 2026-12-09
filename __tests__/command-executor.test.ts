@@ -332,6 +332,86 @@ describe("command-executor", () => {
     });
   });
 
+  describe("expired credential messages", () => {
+    const EXPIRES_AT = Date.UTC(2026, 11, 1, 10, 0);
+    const expired = (expiresAt?: number): AetherError =>
+      new AetherError("server text that says run aether login", 401, "req_x", "session_or_key_expired", undefined, expiresAt);
+
+    function storeCredential(credential: Record<string, unknown>): void {
+      readFileSyncSpy.mockImplementation((filePath: fs.PathOrFileDescriptor, options?: ReadOptions) => {
+        if (typeof filePath === "string" && SOURCE_FILE.test(filePath)) {
+          return realReadFileSync(filePath, options);
+        }
+        return JSON.stringify(credential);
+      });
+    }
+
+    it("login --accessKey with an expired access key names the key kind, the date and the replacement, and writes nothing", async () => {
+      mockSdkMethods.isAuthenticated.mockRejectedValue(expired(EXPIRES_AT));
+      await expect(executor.execute({ type: cli.CommandType.login, accessKey: "named-key", serverUrl: null })).rejects.toThrow(
+        "This access key expired on 2026-12-01 10:00 UTC. Create a new one in the dashboard under Account > CLI access keys, then log in with it (`aether login --accessKey=<new key>`) and replace the old key wherever it is stored, such as your CI secret."
+      );
+      expect(mockSdkMethods.isAuthenticated).toHaveBeenCalledWith(true);
+      expect(writeFileSyncSpy).not.toHaveBeenCalled();
+    });
+
+    it("login --accessKey with an expired API key says API key, and says expired without a date when the server sends none", async () => {
+      mockSdkMethods.isAuthenticated.mockRejectedValue(expired());
+      await expect(
+        executor.execute({ type: cli.CommandType.login, accessKey: "aether_sk_live_abc", serverUrl: null })
+      ).rejects.toThrow(
+        "This API key expired. Create a new key in the dashboard under API Keys, then replace the old key wherever it is stored, such as your CI secret."
+      );
+    });
+
+    it("login --accessKey keeps Invalid access key. for a 401 that is not session_or_key_expired", async () => {
+      mockSdkMethods.isAuthenticated.mockRejectedValue(new AetherError("invalid", 401, "req_y", "session_or_key_invalid"));
+      await expect(executor.execute({ type: cli.CommandType.login, accessKey: "unknown-key", serverUrl: null })).rejects.toThrow(
+        /^Invalid access key\.$/
+      );
+      expect(writeFileSyncSpy).not.toHaveBeenCalled();
+    });
+
+    it("login --accessKey with an expired API key says API key even when a browser session is stored", async () => {
+      storeCredential({ accessKey: "stored-session", credentialId: "cred_1" });
+      mockSdkMethods.isAuthenticated.mockRejectedValue(expired());
+      await expect(
+        executor.execute({ type: cli.CommandType.login, accessKey: "aether_sk_live_abc", serverUrl: null })
+      ).rejects.toThrow(/^This API key expired\./);
+    });
+
+    it("another command with no stored credential gets the generic expired text with the date", async () => {
+      executor.sdk = mockSdkMethods;
+      mockSdkMethods.getAccountInfo.mockRejectedValue(expired(EXPIRES_AT));
+      const error = await executor.execute({ type: cli.CommandType.whoami }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(AetherError);
+      expect(error.message).toBe(
+        "The access key or API key in use expired on 2026-12-01 10:00 UTC. Create a new one in the dashboard and log in with it, or run `aether login` to sign in again."
+      );
+      expect(error.statusCode).toBe(401);
+      expect(error.code).toBe("session_or_key_expired");
+      expect(error.requestId).toBe("req_x");
+    });
+
+    it.each([
+      [{ accessKey: "aether_sk_live_abc", preserveAccessKeyOnLogout: true }, /^This API key expired\./],
+      [{ accessKey: "named-key", preserveAccessKeyOnLogout: true }, /^This access key expired\./],
+      [{ accessKey: "session-key", credentialId: "cred_1" }, /^Your login session expired\. Run `aether login` to sign in again\.$/],
+      [{ accessKey: "password-session-key" }, /^Your login session expired\./],
+    ])("another command words the expired text from the stored credential %j", async (credential, expected) => {
+      storeCredential(credential);
+      executor.sdk = mockSdkMethods;
+      mockSdkMethods.getAccountInfo.mockRejectedValue(expired());
+      await expect(executor.execute({ type: cli.CommandType.whoami })).rejects.toThrow(expected);
+    });
+
+    it("leaves a 401 with another code untouched", async () => {
+      executor.sdk = mockSdkMethods;
+      mockSdkMethods.getAccountInfo.mockRejectedValue(new AetherError("server invalid text", 401, "req_z", "session_or_key_invalid"));
+      await expect(executor.execute({ type: cli.CommandType.whoami })).rejects.toThrow(/^server invalid text$/);
+    });
+  });
+
   describe("access-key commands", () => {
     beforeEach(() => {
       executor.sdk = mockSdkMethods;

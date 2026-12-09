@@ -8,7 +8,7 @@ import * as os from "os";
 import * as path from "path";
 
 import AccountManager = require("../script/management-sdk");
-import { AetherError } from "../script/errors";
+import { AetherError, readExpiresAt } from "../script/errors";
 
 const TEST_SERVER = "http://test.aetherpush.local";
 const TEST_KEY = "test-access-key-abc123";
@@ -118,6 +118,78 @@ describe("management-sdk / AccountManager", () => {
       const err = await sdk.isAuthenticated().catch((e: any) => e);
       expect(err).toBeInstanceOf(AetherError);
       expect(err.statusCode).toBe(504);
+    });
+
+    it("with throwIfUnauthorized, throws the 401 as an AetherError carrying code, request id and expiry", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(
+        jsonResponse(401, {
+          error: "expired",
+          code: "session_or_key_expired",
+          requestId: "req_exp",
+          expires_at: "2026-12-01T10:00:00.000Z",
+        })
+      );
+      const err = await sdk.isAuthenticated(true).catch((e: any) => e);
+      expect(err).toBeInstanceOf(AetherError);
+      expect(err.statusCode).toBe(401);
+      expect(err.code).toBe("session_or_key_expired");
+      expect(err.requestId).toBe("req_exp");
+      expect(err.expiresAt).toBe(Date.UTC(2026, 11, 1, 10, 0));
+    });
+
+    it("with throwIfUnauthorized, still resolves false on a status other than 200 or 401", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(jsonResponse(500, { error: "Server error" }));
+      await expect(sdk.isAuthenticated(true)).resolves.toBe(false);
+
+      fetchSpy.mockResolvedValueOnce(jsonResponse(429, { error: "Too many requests" }));
+      await expect(sdk.isAuthenticated(true)).resolves.toBe(false);
+    });
+
+    it("with throwIfUnauthorized, resolves true on 200", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(emptyResponse(200));
+      await expect(sdk.isAuthenticated(true)).resolves.toBe(true);
+    });
+  });
+
+  describe("readExpiresAt", () => {
+    const NOW = Date.UTC(2026, 11, 9, 21, 0);
+
+    it.each([
+      ["ISO instant in expires_at", { expires_at: "2026-12-01T10:00:00.000Z" }, Date.UTC(2026, 11, 1, 10, 0)],
+      ["ISO instant with offset", { expires_at: "2026-12-01T04:00:00-06:00" }, Date.UTC(2026, 11, 1, 10, 0)],
+      ["ISO instant without seconds", { expires_at: "2026-12-01T10:00Z" }, Date.UTC(2026, 11, 1, 10, 0)],
+      ["epoch milliseconds in expires_at", { expires_at: Date.UTC(2026, 11, 1, 10, 0) }, Date.UTC(2026, 11, 1, 10, 0)],
+      ["camelCase fallback", { expiresAt: "2026-12-01T10:00:00Z" }, Date.UTC(2026, 11, 1, 10, 0)],
+      ["a future instant inside the clock-skew day", { expires_at: NOW + 60 * 60 * 1000 }, NOW + 60 * 60 * 1000],
+    ])("reads %s", (_label, body, expected) => {
+      expect(readExpiresAt(body, NOW)).toBe(expected);
+    });
+
+    it.each([
+      ["no field", {}],
+      ["null", { expires_at: null }],
+      ["a date without a time", { expires_at: "2026-12-01" }],
+      ["a year alone", { expires_at: "2026" }],
+      ["a US-style date", { expires_at: "12/09/2026" }],
+      ["epoch milliseconds as a string", { expires_at: "1765300000000" }],
+      ["epoch seconds", { expires_at: 1765300000 }],
+      ["zero", { expires_at: 0 }],
+      ["a negative number", { expires_at: -1 }],
+      ["a fraction", { expires_at: 1765300000000.5 }],
+      ["an instant more than a day ahead", { expires_at: NOW + 2 * 24 * 60 * 60 * 1000 }],
+      ["an impossible calendar instant", { expires_at: "2026-13-45T10:00:00Z" }],
+      ["a day that does not exist in its month", { expires_at: "2026-02-30T10:00:00Z" }],
+      ["an invalid expires_at with a valid expiresAt beside it", { expires_at: "soon", expiresAt: "2026-12-01T10:00:00Z" }],
+    ])("ignores %s", (_label, body) => {
+      expect(readExpiresAt(body, NOW)).toBeUndefined();
+    });
+
+    it("ignores a body that is not an object", () => {
+      expect(readExpiresAt(undefined, NOW)).toBeUndefined();
+      expect(readExpiresAt("expires_at", NOW)).toBeUndefined();
     });
   });
 

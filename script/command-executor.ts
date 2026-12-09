@@ -844,6 +844,57 @@ function withLoginSessionHint(error: unknown, command: cli.ICommand): unknown {
   );
 }
 
+const SESSION_OR_KEY_EXPIRED_CODE = "session_or_key_expired";
+const API_KEY_PREFIX = "aether_sk_live_";
+
+type ExpiredCredentialKind = "apiKey" | "accessKey" | "session" | "unknown";
+
+function expiredOn(expiresAt?: number): string {
+  return expiresAt === undefined ? "" : ` on ${moment.utc(expiresAt).format("YYYY-MM-DD HH:mm")} UTC`;
+}
+
+function expiredCredentialMessage(kind: ExpiredCredentialKind, expiresAt?: number): string {
+  const on = expiredOn(expiresAt);
+  switch (kind) {
+    case "apiKey":
+      return `This API key expired${on}. Create a new key in the dashboard under API Keys, then replace the old key wherever it is stored, such as your CI secret.`;
+    case "accessKey":
+      return `This access key expired${on}. Create a new one in the dashboard under Account > CLI access keys, then log in with it (\`aether login --accessKey=<new key>\`) and replace the old key wherever it is stored, such as your CI secret.`;
+    case "session":
+      return `Your login session expired${on}. Run \`aether login\` to sign in again.`;
+    default:
+      return `The access key or API key in use expired${on}. Create a new one in the dashboard and log in with it, or run \`aether login\` to sign in again.`;
+  }
+}
+
+function loginKeyKind(accessKey: string): ExpiredCredentialKind {
+  return accessKey.startsWith(API_KEY_PREFIX) ? "apiKey" : "accessKey";
+}
+
+function storedCredentialKind(stored: ILoginConnectionInfo | null | undefined): ExpiredCredentialKind {
+  if (!stored || !stored.accessKey) {
+    return "unknown";
+  }
+  if (stored.accessKey.startsWith(API_KEY_PREFIX)) {
+    return "apiKey";
+  }
+  return stored.preserveAccessKeyOnLogout === true ? "accessKey" : "session";
+}
+
+function withExpiredCredentialHint(error: unknown): unknown {
+  if (!(error instanceof AetherError) || error.code !== SESSION_OR_KEY_EXPIRED_CODE) {
+    return error;
+  }
+  return new AetherError(
+    expiredCredentialMessage(storedCredentialKind(connectionInfo), error.expiresAt),
+    error.statusCode,
+    error.requestId,
+    error.code,
+    error.requiredScopes,
+    error.expiresAt
+  );
+}
+
 export function execute(command: cli.ICommand) {
   connectionInfo = deserializeConnectionInfo();
   command.nonInteractive = resolveNonInteractive(command);
@@ -1008,7 +1059,7 @@ export function execute(command: cli.ICommand) {
   });
 
   return dispatched.catch((error: unknown) => {
-    throw withLoginSessionHint(withDashboardSessionHint(error, command), command);
+    throw withExpiredCredentialHint(withLoginSessionHint(withDashboardSessionHint(error, command), command));
   });
 }
 
@@ -1025,12 +1076,12 @@ async function login(command: cli.ILoginCommand): Promise<void> {
   const serverUrl = command.serverUrl || connectionInfo?.customServerUrl || DEFAULT_AETHER_SERVER_URL;
 
   if (command.accessKey) {
-    sdk = getSdk(command.accessKey, CLI_HEADERS, serverUrl);
-    const authenticated = await sdk.isAuthenticated();
+    const authenticated = await isAccessKeyAccepted(command.accessKey, serverUrl);
     if (!authenticated) {
       throw new Error("Invalid access key.");
     }
-    serializeConnectionInfo(command.accessKey, /*preserveAccessKeyOnLogout*/ true, serverUrl);
+    sdk = getSdk(command.accessKey, CLI_HEADERS, serverUrl);
+    serializeConnectionInfo(command.accessKey, true, serverUrl);
     return;
   }
 
@@ -1138,6 +1189,21 @@ async function browserLogin(command: cli.ILoginCommand, serverUrl: string): Prom
 
   log(chalk.green(`Signed in as ${result.email || "your Aether account"}.`));
   log("This device is now authorized.");
+}
+
+async function isAccessKeyAccepted(accessKey: string, serverUrl: string): Promise<boolean> {
+  const probe = new AccountManager(accessKey, CLI_HEADERS, serverUrl);
+  try {
+    return await probe.isAuthenticated(true);
+  } catch (error: unknown) {
+    if (!(error instanceof AetherError) || error.statusCode !== 401) {
+      throw error;
+    }
+    if (error.code === SESSION_OR_KEY_EXPIRED_CODE) {
+      throw new Error(expiredCredentialMessage(loginKeyKind(accessKey), error.expiresAt));
+    }
+    return false;
+  }
 }
 
 async function isStoredCredentialUsable(serverUrl: string): Promise<boolean> {
