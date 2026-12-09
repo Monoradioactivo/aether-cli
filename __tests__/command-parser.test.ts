@@ -815,7 +815,21 @@ describe("command-parser", () => {
 
     it("'release' with -k parses the signing key path", () => {
       const cmd = parseArgs(["release", "MyApp", "./CodePush", "1.0.0", "-k", "keys/private.pem"]);
-      expect(cmd.privateKeyPath).toBe("keys/private.pem");
+      expect(cmd.privateKeyPath).toEqual(["keys/private.pem"]);
+    });
+
+    it("'release' with two -k keeps both keys", () => {
+      const cmd = parseArgs([
+        "release",
+        "MyApp",
+        "./CodePush",
+        "1.0.0",
+        "-k",
+        "keys/rsa.pem",
+        "-k",
+        "keys/mldsa.pem",
+      ]);
+      expect(cmd.privateKeyPath).toEqual(["keys/rsa.pem", "keys/mldsa.pem"]);
     });
 
     it("'release' with --rollout 20 and full flags", () => {
@@ -933,7 +947,7 @@ describe("command-parser", () => {
       expect(cmd.plistFile).toBe("ios/Info.plist");
       expect(cmd.plistFilePrefix).toBe("Dev");
       expect(cmd.podFile).toBe("ios/Podfile");
-      expect(cmd.privateKeyPath).toBe("keys/private.pem");
+      expect(cmd.privateKeyPath).toEqual(["keys/private.pem"]);
       expect(cmd.xcodeProjectFile).toBe("ios/MyApp.xcodeproj");
       expect(cmd.xcodeTargetName).toBe("MyAppTarget");
       expect(cmd.buildConfigurationName).toBe("Release");
@@ -947,6 +961,27 @@ describe("command-parser", () => {
       const cmd = parseArgs(["release-react", "MyApp", "android", "--extraHermesFlags=-O", "--extraHermesFlags=-emit-binary"]);
       expect(Array.isArray(cmd.extraHermesFlags)).toBe(true);
       expect(cmd.extraHermesFlags).toEqual(["-O", "-emit-binary"]);
+    });
+
+    it("'release-react -k a -k b MyApp ios' keeps positionals and both keys", () => {
+      const cmd = parseArgs(["release-react", "-k", "a.pem", "-k", "b.pem", "MyApp", "ios"]);
+      expect(cmd.type).toBe(CommandType.releaseReact);
+      expect(cmd.appName).toBe("MyApp");
+      expect(cmd.platform).toBe("ios");
+      expect(cmd.privateKeyPath).toEqual(["a.pem", "b.pem"]);
+    });
+
+    it("'release-react MyApp ios -k a -k b' keeps both keys after positionals", () => {
+      const cmd = parseArgs(["release-react", "MyApp", "ios", "-k", "a.pem", "-k", "b.pem"]);
+      expect(cmd.privateKeyPath).toEqual(["a.pem", "b.pem"]);
+      expect(cmd.appName).toBe("MyApp");
+      expect(cmd.platform).toBe("ios");
+    });
+
+    it("'release-react' parses --allowPostQuantumOnly", () => {
+      const cmd = parseArgs(["release-react", "MyApp", "ios", "--allowPostQuantumOnly", "-k", "mldsa.pem"]);
+      expect(cmd.allowPostQuantumOnly).toBe(true);
+      expect(cmd.privateKeyPath).toEqual(["mldsa.pem"]);
     });
   });
 

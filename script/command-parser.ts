@@ -5,6 +5,7 @@ import * as cli from "../script/types/cli";
 import * as chalk from "chalk";
 import backslash = require("backslash");
 import parseDuration = require("parse-duration");
+import { normalizePrivateKeyPaths } from "./sign";
 
 const packageJson = require("../../package.json");
 const ROLLOUT_PERCENTAGE_REGEX: RegExp = /^(100|[1-9][0-9]|[1-9])%?$/;
@@ -955,8 +956,16 @@ yargs
         alias: "k",
         default: null,
         demand: false,
-        description: "Path to the private key used for code signing. The update contents must be a directory named CodePush.",
-        type: "string",
+        description:
+          "Path to a private key used for code signing. Repeat for each key. The update contents must be a directory named CodePush.",
+        type: "array",
+        nargs: 1,
+      })
+      .option("allowPostQuantumOnly", {
+        default: false,
+        demand: false,
+        description: "Allow a release signed only with ML-DSA-65 keys (no RSA outer token).",
+        type: "boolean",
       })
       .option("rollout", {
         alias: "r",
@@ -1121,8 +1130,15 @@ yargs
         alias: "k",
         default: null,
         demand: false,
-        description: "Path to private key used for code signing.",
-        type: "string",
+        description: "Path to a private key used for code signing. Repeat for each key.",
+        type: "array",
+        nargs: 1,
+      })
+      .option("allowPostQuantumOnly", {
+        default: false,
+        demand: false,
+        description: "Allow a release signed only with ML-DSA-65 keys (no RSA outer token).",
+        type: "boolean",
       })
       .option("xcodeProjectFile", {
         alias: "xp",
@@ -1636,7 +1652,8 @@ export function createCommand(): cli.ICommand {
           releaseCommand.disabled = argv["disabled"] as any;
           releaseCommand.mandatory = argv["mandatory"] as any;
           releaseCommand.noDuplicateReleaseError = argv["noDuplicateReleaseError"] as any;
-          releaseCommand.privateKeyPath = argv["privateKeyPath"] as any;
+          releaseCommand.privateKeyPath = normalizePrivateKeyPaths(argv["privateKeyPath"] as any);
+          releaseCommand.allowPostQuantumOnly = argv["allowPostQuantumOnly"] as any;
           releaseCommand.rollout = getRolloutValue(argv["rollout"] as any);
           releaseCommand.json = argv["json"] as any;
         }
@@ -1669,7 +1686,8 @@ export function createCommand(): cli.ICommand {
           releaseReactCommand.useHermes = argv["useHermes"] as any;
           releaseReactCommand.extraHermesFlags = argv["extraHermesFlags"] as any;
           releaseReactCommand.podFile = argv["podFile"] as any;
-          releaseReactCommand.privateKeyPath = argv["privateKeyPath"] as any;
+          releaseReactCommand.privateKeyPath = normalizePrivateKeyPaths(argv["privateKeyPath"] as any);
+          releaseReactCommand.allowPostQuantumOnly = argv["allowPostQuantumOnly"] as any;
           releaseReactCommand.xcodeProjectFile = argv["xcodeProjectFile"] as any;
           releaseReactCommand.xcodeTargetName = argv["xcodeTargetName"] as any;
           releaseReactCommand.buildConfigurationName = argv["buildConfigurationName"] as any;
@@ -1753,6 +1771,7 @@ function isValidRollout(args: any): boolean {
 }
 
 function checkValidReleaseOptions(args: any): boolean {
+  normalizePrivateKeyPaths(args["privateKeyPath"]);
   return isValidRollout(args) && !!args["deploymentName"];
 }
 

@@ -17,9 +17,17 @@ def aetherRelease() {
         else
             aether login --accessKey="$AETHER_API_KEY"
         fi
+        set --
+        if [ -n "${AETHER_PRIVATE_KEY_PATH:-}" ]; then
+            set -- "$@" --privateKeyPath "$AETHER_PRIVATE_KEY_PATH"
+        fi
+        if [ -n "${AETHER_MLDSA_PRIVATE_KEY_PATH:-}" ]; then
+            set -- "$@" --privateKeyPath "$AETHER_MLDSA_PRIVATE_KEY_PATH"
+        fi
         aether release-react "$AETHER_APP_NAME" "$AETHER_PLATFORM" \\
             --deploymentName "$AETHER_DEPLOYMENT" \\
             --rollout "$AETHER_ROLLOUT" \\
+            "$@" \\
             --json > release.json
         node --input-type=commonjs -e '
             const fs = require("fs");
