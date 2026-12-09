@@ -28,6 +28,7 @@ import {
   AetherError,
   messageWithRetryAfterSeconds,
   messageWithValidationErrors,
+  readExpiresAt,
   readRetryAfterSeconds,
   readValidationErrors,
 } from "./errors";
@@ -115,15 +116,11 @@ class AccountManager {
   }
 
   public async isAuthenticated(throwIfUnauthorized?: boolean): Promise<boolean> {
-    try {
-      const res = await this.requestRaw("GET", "/v1/authenticated");
-      return res.status === 200;
-    } catch (err) {
-      if (err instanceof AetherError && err.statusCode === 401 && !throwIfUnauthorized) {
-        return false;
-      }
-      throw err;
+    const res = await this.requestRaw("GET", "/v1/authenticated");
+    if (res.status === 401 && throwIfUnauthorized) {
+      await this.parseResponse(res, false);
     }
+    return res.status === 200;
   }
 
   public async addAccessKey(friendlyName: string, ttl?: number): Promise<AccessKeyWithSecret> {
@@ -458,7 +455,7 @@ class AccountManager {
       messageWithValidationErrors(messageWithRequiredScopes(message, requiredScopes), readValidationErrors(parsed)),
       readRetryAfterSeconds(parsed)
     );
-    throw new AetherError(thrownMessage, res.status, requestId, code, requiredScopes);
+    throw new AetherError(thrownMessage, res.status, requestId, code, requiredScopes, readExpiresAt(parsed));
   }
 
   private headersToObject(h: Headers): Record<string, string> {
