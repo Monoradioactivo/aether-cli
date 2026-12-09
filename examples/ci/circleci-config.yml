@@ -55,9 +55,17 @@ jobs:
           name: Release React Native bundle
           command: |
             set -eu
+            SIGN_ARGS=()
+            if [ -n "${AETHER_PRIVATE_KEY_PATH:-}" ]; then
+              SIGN_ARGS+=(--privateKeyPath "$AETHER_PRIVATE_KEY_PATH")
+            fi
+            if [ -n "${AETHER_MLDSA_PRIVATE_KEY_PATH:-}" ]; then
+              SIGN_ARGS+=(--privateKeyPath "$AETHER_MLDSA_PRIVATE_KEY_PATH")
+            fi
             aether release-react "<< parameters.app-name >>" "<< parameters.platform >>" \
               --deploymentName "<< parameters.deployment >>" \
               --rollout "<< parameters.rollout >>" \
+              "${SIGN_ARGS[@]}" \
               --json > release.json
       - run:
           name: Filter release artifact

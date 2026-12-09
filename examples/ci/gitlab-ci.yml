@@ -33,9 +33,17 @@ variables:
   script:
     - |
       set -eu
+      SIGN_ARGS=()
+      if [ -n "${AETHER_PRIVATE_KEY_PATH:-}" ]; then
+        SIGN_ARGS+=(--privateKeyPath "$AETHER_PRIVATE_KEY_PATH")
+      fi
+      if [ -n "${AETHER_MLDSA_PRIVATE_KEY_PATH:-}" ]; then
+        SIGN_ARGS+=(--privateKeyPath "$AETHER_MLDSA_PRIVATE_KEY_PATH")
+      fi
       aether release-react "$AETHER_APP_NAME" "$AETHER_PLATFORM" \
         --deploymentName "$AETHER_DEPLOYMENT" \
         --rollout "$AETHER_ROLLOUT" \
+        "${SIGN_ARGS[@]}" \
         --json > release.json
     - |
       set -eu
