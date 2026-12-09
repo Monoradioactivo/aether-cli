@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.0...v0.17.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **cli:** report an expired access key as expired ([#242](https://github.com/Monoradioactivo/aether-cli/issues/242)) ([39ec3a0](https://github.com/Monoradioactivo/aether-cli/commit/39ec3a0842a04ee616a27a0fcdd2dc90b8255c6d))
+
 ## [0.17.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.16.2...v0.17.0) (2026-12-09)
 
 
