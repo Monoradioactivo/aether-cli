@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.1...v0.17.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **sign:** refuse duplicate signing key paths ([#244](https://github.com/Monoradioactivo/aether-cli/issues/244)) ([ee8adcd](https://github.com/Monoradioactivo/aether-cli/commit/ee8adcdab8775aed9349fe1f88daf876fdc2fd67))
+
 ## [0.17.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.0...v0.17.1) (2026-12-09)
 
 
