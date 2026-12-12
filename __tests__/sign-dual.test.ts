@@ -9,6 +9,7 @@ import sign, {
   assertNodeSupportsMlDsa,
   classifyPrivateKeyDer,
   normalizePrivateKeyPaths,
+  validateSigningKeys,
 } from "../script/sign";
 import * as hashUtils from "../script/hash-utils";
 
@@ -50,6 +51,24 @@ describe("sign dual-key and ML-DSA", () => {
   it("normalizePrivateKeyPaths aborts when a second key is empty", () => {
     expect(() => normalizePrivateKeyPaths(["a.pem", ""])).toThrow(/non-empty path/);
     expect(() => normalizePrivateKeyPaths(["a.pem", null as any])).toThrow(/non-empty path/);
+  });
+
+  it("validateSigningKeys refuses the same path twice", async () => {
+    const { privatePath } = writeRsaKey(sandbox, "dup-same-path.pem");
+    await expect(validateSigningKeys([privatePath, privatePath])).rejects.toThrow(
+      new RegExp(`Duplicate signing key: "${privatePath}" and "${privatePath}"`)
+    );
+  });
+
+  it("validateSigningKeys refuses PKCS#1 and PKCS#8 of the same RSA key", async () => {
+    const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const pkcs8Path = path.join(sandbox, "dup-pkcs8.pem");
+    const pkcs1Path = path.join(sandbox, "dup-pkcs1.pem");
+    fs.writeFileSync(pkcs8Path, privateKey.export({ type: "pkcs8", format: "pem" }));
+    fs.writeFileSync(pkcs1Path, privateKey.export({ type: "pkcs1", format: "pem" }));
+    await expect(validateSigningKeys([pkcs8Path, pkcs1Path])).rejects.toThrow(
+      new RegExp(`Duplicate signing key: "${pkcs8Path}" and "${pkcs1Path}"`)
+    );
   });
 
   it("assertNodeSupportsMlDsa names 24.6 on older Node", () => {
