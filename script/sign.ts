@@ -171,6 +171,18 @@ export async function validateSigningKeys(
     keys.push(await loadKey(keyPath));
   }
 
+  for (let i = 0; i < keys.length; i++) {
+    const leftSpki = keys[i].publicKey.export({ type: "spki", format: "der" }) as Buffer;
+    for (let j = i + 1; j < keys.length; j++) {
+      const rightSpki = keys[j].publicKey.export({ type: "spki", format: "der" }) as Buffer;
+      if (Buffer.compare(leftSpki, rightSpki) === 0) {
+        throw new Error(
+          `Duplicate signing key: "${keys[i].path}" and "${keys[j].path}" load to the same public key.`
+        );
+      }
+    }
+  }
+
   const hasRsa = keys.some((key) => key.kind === "rsa");
   const hasMlDsa = keys.some((key) => key.kind === "ml-dsa-65");
   if (hasMlDsa) {
