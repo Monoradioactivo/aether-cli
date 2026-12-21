@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.3](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.2...v0.17.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* **cli:** detect Hermes in iOS apps on Swift Package Manager ([#249](https://github.com/Monoradioactivo/aether-cli/issues/249)) ([d8f037b](https://github.com/Monoradioactivo/aether-cli/commit/d8f037b84b219d1be54117f60f394bbd81ff22e3))
+
 ## [0.17.2](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.1...v0.17.2) (2026-12-12)
 
 
