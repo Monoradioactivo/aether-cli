@@ -286,6 +286,198 @@ describe("react-native-utils", () => {
       writeFile(path.join(sandbox, "pod-custom", "ios", "Podfile.lock"), THIRD_PARTY_JSC_LOCK);
       expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(true);
     });
+
+    it("says no Swift Package Manager project was found when there is no Podfile.lock", () => {
+      const podPath = writePodProject("pod-no-spm", "use_react_native!()\n");
+      expect(rnUtils.getiOSHermesEnabled(podPath).reason).toMatch(/no Xcode project beside it set up for Swift Package Manager/);
+    });
+
+    describe("on Swift Package Manager", () => {
+      const MARKER_089 = JSON.stringify({
+        rootUuid: "83CBB9F71A601CBA00E9B192",
+        target: "App",
+        linkedFrameworks: [
+          { id: "react", frameworkName: "React" },
+          { id: "react-native-dependencies", frameworkName: "ReactNativeDependencies" },
+          { id: "hermes", frameworkName: "hermesvm" },
+        ],
+      });
+      const MARKER_087 = JSON.stringify({ rootUuid: "83CBB9F71A601CBA00E9B192", target: "App", buildSettingChanges: [] });
+      const MARKER_WITHOUT_HERMES = JSON.stringify({ linkedFrameworks: [{ id: "react", frameworkName: "React" }] });
+      const PBXPROJ_089 =
+        '\t\t\tbaseConfigurationReference = 074F3370C5D61C114F081477 /* ReactNativeSPM.xcconfig */;\n\t\t\t\t"$(RN_SPM_HERMES_FRAMEWORK)",\n\t\t\t\t"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/hermesvm.framework",\n';
+      const PBXPROJ_WITHOUT_HERMES = '\t\t\tbaseConfigurationReference = 074F3370C5D61C114F081477 /* ReactNativeSPM.xcconfig */;\n';
+      const PBXPROJ_COCOAPODS =
+        '\t\t\tbaseConfigurationReference = 3B4392A12AC88292D35C810B /* Pods-App.debug.xcconfig */;\n\t\t\t\t"$(TARGET_BUILD_DIR)/$(FRAMEWORKS_FOLDER_PATH)/hermesvm.framework",\n';
+
+      interface SpmProjectFiles {
+        podfile?: string;
+        lock?: string;
+        marker?: string;
+        pbxproj?: string;
+        iosDirectory?: string[];
+        projectName?: string;
+      }
+
+      function writeSpmProject(name: string, files: SpmProjectFiles): string {
+        const iosDirectory = path.join(sandbox, name, ...(files.iosDirectory || ["ios"]));
+        const xcodeproj = path.join(iosDirectory, `${files.projectName || "App"}.xcodeproj`);
+        if (files.marker !== undefined) {
+          writeFile(path.join(xcodeproj, ".spm-injected.json"), files.marker);
+        }
+        if (files.pbxproj !== undefined) {
+          writeFile(path.join(xcodeproj, "project.pbxproj"), files.pbxproj);
+        }
+        if (files.podfile !== undefined) {
+          writeFile(path.join(iosDirectory, "Podfile"), files.podfile);
+        }
+        if (files.lock !== undefined) {
+          writeFile(path.join(iosDirectory, "Podfile.lock"), files.lock);
+        }
+        return path.join(iosDirectory, "Podfile");
+      }
+
+      it("returns true for a 0.89 app that keeps its Podfile but has no Podfile.lock, naming the marker", () => {
+        const podPath = writeSpmProject("spm-089", { podfile: "use_react_native!()\n", marker: MARKER_089, pbxproj: PBXPROJ_089 });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(true);
+        expect(detection.reason).toMatch(/Swift Package Manager setup in .*App\.xcodeproj[/\\]\.spm-injected\.json links Hermes/);
+      });
+
+      it("returns true for a 0.89 app with no Podfile", () => {
+        const podPath = writeSpmProject("spm-089-no-podfile", { marker: MARKER_089, pbxproj: PBXPROJ_089 });
+        expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(true);
+      });
+
+      it("falls back to hermesvm.framework in project.pbxproj for a 0.87 marker without linkedFrameworks", () => {
+        const podPath = writeSpmProject("spm-087", { podfile: "use_react_native!()\n", marker: MARKER_087, pbxproj: PBXPROJ_089 });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(true);
+        expect(detection.reason).toMatch(/project\.pbxproj embeds hermesvm\.framework/);
+      });
+
+      it("treats a linkedFrameworks value that is not an array like a 0.87 marker", () => {
+        const podPath = writeSpmProject("spm-linked-null", { marker: JSON.stringify({ linkedFrameworks: null }), pbxproj: PBXPROJ_WITHOUT_HERMES });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(false);
+        expect(detection.reason).toMatch(/lists no linked frameworks and .*embeds no hermesvm\.framework/);
+      });
+
+      it("returns false when the marker links no Hermes", () => {
+        const podPath = writeSpmProject("spm-no-hermes", { marker: MARKER_WITHOUT_HERMES, pbxproj: PBXPROJ_WITHOUT_HERMES });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(false);
+        expect(detection.reason).toMatch(/does not link Hermes/);
+      });
+
+      it("returns false when one build configuration sets USE_HERMES = false", () => {
+        const podPath = writeSpmProject("spm-use-hermes-false", {
+          marker: MARKER_089,
+          pbxproj: PBXPROJ_089 + "\t\t\t\tUSE_HERMES = true;\n\t\t\t\tUSE_HERMES = false;\n",
+        });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(false);
+        expect(detection.reason).toMatch(/USE_HERMES = false in .*project\.pbxproj/);
+      });
+
+      it("reads the quoted form of USE_HERMES = false", () => {
+        const podPath = writeSpmProject("spm-use-hermes-quoted", { marker: MARKER_089, pbxproj: PBXPROJ_089 + '\t\t\t\t"USE_HERMES" = "false";\n' });
+        expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(false);
+      });
+
+      it("does not read RCT_USE_HERMES or USE_HERMES = true as turning Hermes off", () => {
+        const podPath = writeSpmProject("spm-use-hermes-other", {
+          marker: MARKER_089,
+          pbxproj: PBXPROJ_089 + "\t\t\t\tRCT_USE_HERMES = false;\n\t\t\t\tUSE_HERMES = true;\n",
+        });
+        expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(true);
+      });
+
+      it("lets the marker win over a Podfile.lock left behind by the move from CocoaPods", () => {
+        const podPath = writeSpmProject("spm-migrated", {
+          podfile: "use_react_native!()\n",
+          lock: THIRD_PARTY_JSC_LOCK,
+          marker: MARKER_089,
+          pbxproj: PBXPROJ_089 + "\t\t\t\tPODFILE_DIR = \"$(SRCROOT)\";\n\t\t\t\tUSE_HERMES = true;\n",
+        });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(true);
+        expect(detection.reason).toMatch(/\.spm-injected\.json/);
+      });
+
+      it("keeps USE_HERMES = false that CocoaPods left in a migrated JavaScriptCore project", () => {
+        const podPath = writeSpmProject("spm-migrated-jsc", {
+          podfile: "use_react_native!()\n",
+          lock: THIRD_PARTY_JSC_LOCK,
+          marker: MARKER_089,
+          pbxproj: PBXPROJ_089 + "\t\t\t\tUSE_HERMES = false;\n",
+        });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(false);
+        expect(detection.reason).toMatch(/USE_HERMES = false in .*project\.pbxproj/);
+      });
+
+      it("ignores the marker of a project that still uses the CocoaPods xcconfig", () => {
+        const podPath = writeSpmProject("spm-cocoapods-xcconfig", {
+          podfile: "use_react_native!()\n",
+          lock: THIRD_PARTY_JSC_LOCK,
+          marker: MARKER_089,
+          pbxproj: PBXPROJ_COCOAPODS,
+        });
+        const detection = rnUtils.getiOSHermesEnabled(podPath);
+        expect(detection.enabled).toBe(false);
+        expect(detection.reason).toMatch(/lists the React-jsc pod/);
+      });
+
+      it("ignores a Podfile hermes_enabled literal in a Swift Package Manager project", () => {
+        const podPath = writeSpmProject("spm-podfile-literal", {
+          podfile: "use_react_native!(\n  :hermes_enabled => true\n)\n",
+          marker: MARKER_WITHOUT_HERMES,
+          pbxproj: PBXPROJ_WITHOUT_HERMES,
+        });
+        expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(false);
+      });
+
+      it("throws naming the marker when it is not JSON", () => {
+        const podPath = writeSpmProject("spm-bad-marker", { marker: "{ not json", pbxproj: PBXPROJ_089 });
+        expect(() => rnUtils.getiOSHermesEnabled(podPath)).toThrow(/Unable to parse ".*\.spm-injected\.json"/);
+      });
+
+      it("throws on a marker that is not JSON even when project.pbxproj sets USE_HERMES = false", () => {
+        const podPath = writeSpmProject("spm-bad-marker-use-hermes-false", { marker: "{ not json", pbxproj: PBXPROJ_089 + "\t\t\t\tUSE_HERMES = false;\n" });
+        expect(() => rnUtils.getiOSHermesEnabled(podPath)).toThrow(/Unable to parse ".*\.spm-injected\.json"/);
+      });
+
+      it("ignores a marker whose project.pbxproj is missing", () => {
+        const podPath = writeSpmProject("spm-no-pbxproj", { podfile: "use_react_native!()\n", marker: MARKER_089 });
+        expect(rnUtils.getiOSHermesEnabled(podPath).reason).toMatch(/no Podfile\.lock next to/);
+      });
+
+      it("picks the first project in name order when two carry a marker, whatever order the folder lists", () => {
+        writeSpmProject("spm-two-projects", { projectName: "Zeta", marker: MARKER_WITHOUT_HERMES, pbxproj: PBXPROJ_WITHOUT_HERMES });
+        const podPath = writeSpmProject("spm-two-projects", { projectName: "Alpha", marker: MARKER_089, pbxproj: PBXPROJ_089 });
+        const readdirSpy = jest.spyOn(fs, "readdirSync").mockReturnValueOnce(["Zeta.xcodeproj", "Alpha.xcodeproj"] as any);
+        try {
+          const detection = rnUtils.getiOSHermesEnabled(podPath);
+          expect(detection.enabled).toBe(true);
+          expect(detection.reason).toMatch(/Alpha\.xcodeproj/);
+        } finally {
+          readdirSpy.mockRestore();
+        }
+      });
+
+      it("looks for the marker next to a custom --podFile path that does not exist", () => {
+        const podPath = writeSpmProject("spm-custom", { iosDirectory: ["native", "apple"], marker: MARKER_089, pbxproj: PBXPROJ_089 });
+        expect(fs.existsSync(podPath)).toBe(false);
+        expect(rnUtils.getiOSHermesEnabled(podPath).enabled).toBe(true);
+      });
+
+      it("throws naming both the Podfile and Swift Package Manager when neither is there", () => {
+        expect(() => rnUtils.getiOSHermesEnabled(path.join(sandbox, "spm-nothing", "ios", "Podfile"))).toThrow(
+          /Unable to find Podfile file ".*Podfile" or an Xcode project in ".*" set up for Swift Package Manager\. Pass --useHermes/
+        );
+      });
+    });
   });
 
   describe("getAndroidHermesEnabled", () => {
