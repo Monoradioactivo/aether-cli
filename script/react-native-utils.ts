@@ -279,10 +279,98 @@ const PODFILE_HERMES_ENABLED = /^[^#\n]*:?hermes_enabled(\s+|\n+)?(=>|:)(\s+|\n+
 const PODFILE_LOCK_HERMES_ENGINE_POD = /^\s*-\s+"?hermes-engine(\/[^\s"]+)?\s+\(/m;
 const PODFILE_LOCK_THIRD_PARTY_JSC_POD = /^\s*-\s+"?React-jsc(\/[^\s"]+)?\s+\(/m;
 
+const SWIFT_PACKAGE_MANAGER_MARKER = ".spm-injected.json";
+const PBXPROJ_COCOAPODS_XCCONFIG = /\bPods[-/][^\n]*\.xcconfig\b/;
+const PBXPROJ_USE_HERMES_FALSE = /^[ \t]*"?USE_HERMES"?[ \t]*=[ \t]*"?false"?[ \t]*;/m;
+const PBXPROJ_HERMES_FRAMEWORK = /\bhermesvm\.framework\b/;
+
+interface SwiftPackageManagerProject {
+  markerPath: string;
+  markerContents: string;
+  pbxprojPath: string;
+  pbxprojContents: string;
+}
+
+function readFileOrNull(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function findSwiftPackageManagerProject(iosDirectory: string): SwiftPackageManagerProject | null {
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(iosDirectory).sort();
+  } catch {
+    return null;
+  }
+  for (const entry of entries.filter((name) => name.endsWith(".xcodeproj"))) {
+    const markerPath = path.join(iosDirectory, entry, SWIFT_PACKAGE_MANAGER_MARKER);
+    const pbxprojPath = path.join(iosDirectory, entry, "project.pbxproj");
+    const markerContents = readFileOrNull(markerPath);
+    if (markerContents === null) {
+      continue;
+    }
+    const pbxprojContents = readFileOrNull(pbxprojPath);
+    if (pbxprojContents !== null && !PBXPROJ_COCOAPODS_XCCONFIG.test(pbxprojContents)) {
+      return { markerPath, markerContents, pbxprojPath, pbxprojContents };
+    }
+  }
+  return null;
+}
+
+function readLinkedFrameworkIds(project: SwiftPackageManagerProject): string[] | null {
+  let marker: unknown;
+  try {
+    marker = JSON.parse(project.markerContents);
+  } catch {
+    throw new Error(
+      `Unable to parse "${displayPath(project.markerPath)}". Run "npx react-native spm update" to write it again, or pass --useHermes to skip Hermes detection.`
+    );
+  }
+  const linkedFrameworks = marker !== null && typeof marker === "object" ? (marker as { linkedFrameworks?: unknown }).linkedFrameworks : undefined;
+  if (!Array.isArray(linkedFrameworks)) {
+    return null;
+  }
+  return linkedFrameworks
+    .map((framework: unknown) => (framework !== null && typeof framework === "object" ? (framework as { id?: unknown }).id : undefined))
+    .filter((id): id is string => typeof id === "string");
+}
+
+function getSwiftPackageManagerHermesEnabled(project: SwiftPackageManagerProject): HermesDetection {
+  const marker = displayPath(project.markerPath);
+  const pbxproj = displayPath(project.pbxprojPath);
+  const linkedFrameworkIds = readLinkedFrameworkIds(project);
+  if (PBXPROJ_USE_HERMES_FALSE.test(project.pbxprojContents)) {
+    return { enabled: false, reason: `Hermes is off for this project: USE_HERMES = false in ${pbxproj}.` };
+  }
+  if (linkedFrameworkIds !== null) {
+    return linkedFrameworkIds.indexOf("hermes") !== -1
+      ? { enabled: true, reason: `Hermes is on for this project: the Swift Package Manager setup in ${marker} links Hermes.` }
+      : { enabled: false, reason: `Hermes not detected: the Swift Package Manager setup in ${marker} does not link Hermes.` };
+  }
+  if (PBXPROJ_HERMES_FRAMEWORK.test(project.pbxprojContents)) {
+    return { enabled: true, reason: `Hermes is on for this project: ${pbxproj} embeds hermesvm.framework (Swift Package Manager).` };
+  }
+  return {
+    enabled: false,
+    reason: `Hermes not detected: ${marker} lists no linked frameworks and ${pbxproj} embeds no hermesvm.framework.`,
+  };
+}
+
 export function getiOSHermesEnabled(podFile: string): HermesDetection {
   const podPath = podFile || path.join("ios", "Podfile");
+  const iosDirectory = path.dirname(podPath);
+  const swiftPackageManagerProject = findSwiftPackageManagerProject(iosDirectory);
+  if (swiftPackageManagerProject) {
+    return getSwiftPackageManagerHermesEnabled(swiftPackageManagerProject);
+  }
   if (fileDoesNotExistOrIsDirectory(podPath)) {
-    throw new Error(`Unable to find Podfile file "${podPath}".`);
+    throw new Error(
+      `Unable to find Podfile file "${podPath}" or an Xcode project in "${displayPath(iosDirectory)}" set up for Swift Package Manager. Pass --useHermes, or --useHermes false, to skip Hermes detection.`
+    );
   }
 
   const podFileContents = fs.readFileSync(podPath).toString();
@@ -302,7 +390,7 @@ export function getiOSHermesEnabled(podFile: string): HermesDetection {
     enabled: false,
     reason:
       lockContents === null
-        ? `Hermes not detected: no Podfile.lock next to ${displayPath(podPath)} and no hermes_enabled => true in it.`
+        ? `Hermes not detected: no Podfile.lock next to ${displayPath(podPath)}, no hermes_enabled => true in it, and no Xcode project beside it set up for Swift Package Manager.`
         : `Hermes not detected: ${displayPath(lockPath)} lists no hermes-engine pod.`,
   };
 }
