@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.3...v0.18.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** send the custom hostname acknowledgement from app-transfer create ([#251](https://github.com/Monoradioactivo/aether-cli/issues/251)) ([d1f155b](https://github.com/Monoradioactivo/aether-cli/commit/d1f155b148a0035b0605c17f28d74d82a5f2fba2))
+
 ## [0.17.3](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.2...v0.17.3) (2026-12-21)
 
 
