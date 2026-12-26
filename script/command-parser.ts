@@ -593,12 +593,23 @@ yargs
             "app-transfer create MyApp other@example.com --totp 123456",
             "Sends a current authenticator code with the request, for accounts with multi-factor authentication"
           )
+          .example(
+            "app-transfer create MyApp other@example.com --acknowledge-custom-hostnames",
+            "Creates the invite from a workspace that has a custom hostname in use"
+          )
           .option("totp", {
             demand: false,
             description:
               "Current six-digit authenticator code of the account this credential belongs to, required when it has multi-factor authentication. Each code confirms one transfer",
             nargs: 1,
             type: "string",
+          })
+          .option("acknowledge-custom-hostnames", {
+            default: false,
+            demand: false,
+            description:
+              "Confirm the transfer when your workspace has a custom hostname in use. Installed copies of the app that check for updates on that hostname stop getting them once the transfer is accepted",
+            type: "boolean",
           });
 
         addCommonConfiguration(yargs);
@@ -1400,6 +1411,9 @@ export function createCommand(): cli.ICommand {
               (<cli.IAppTransferCreateCommand>cmd).email = arg3;
               if (typeof argv["totp"] === "string") {
                 (<cli.IAppTransferCreateCommand>cmd).totp = argv["totp"];
+              }
+              if (argv["acknowledge-custom-hostnames"] === true) {
+                (<cli.IAppTransferCreateCommand>cmd).acknowledgeCustomHostnames = true;
               }
             }
             break;

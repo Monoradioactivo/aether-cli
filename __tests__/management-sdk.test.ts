@@ -410,6 +410,19 @@ describe("management-sdk / AccountManager", () => {
       });
     });
 
+    it("createAppTransfer sends the custom hostname acknowledgement beside the step-up proof", async () => {
+      const sdk = newSdk();
+      fetchSpy.mockResolvedValueOnce(jsonResponse(201, { transfer: { id: "t1" }, warnings: {} }));
+      await sdk.createAppTransfer("my-app", "new@owner.com", "012345", true);
+      const { init } = lastFetchCall(fetchSpy);
+      expect(JSON.parse(init.body as string)).toEqual({
+        appName: "my-app",
+        email: "new@owner.com",
+        acknowledgeCustomHostnames: true,
+        stepUp: { type: "totp", code: "012345" },
+      });
+    });
+
     it("createAppTransfer carries the step_up_required code on a 401 refusal", async () => {
       const sdk = newSdk();
       fetchSpy.mockResolvedValueOnce(

@@ -341,6 +341,15 @@ describe("command-parser", () => {
       const cmd = parseArgs(["app-transfer", "create", "MyApp", "other@example.com", "--totp", "012345"]);
       expect(cmd.type).toBe(CommandType.appTransferCreate);
       expect(cmd.totp).toBe("012345");
+      expect(cmd.acknowledgeCustomHostnames).toBeUndefined();
+    });
+
+    it("'app-transfer create <appName> <email> --acknowledge-custom-hostnames' carries the acknowledgement", () => {
+      const cmd = parseArgs(["app-transfer", "create", "MyApp", "other@example.com", "--acknowledge-custom-hostnames"]);
+      expect(cmd.type).toBe(CommandType.appTransferCreate);
+      expect(cmd.appName).toBe("MyApp");
+      expect(cmd.email).toBe("other@example.com");
+      expect(cmd.acknowledgeCustomHostnames).toBe(true);
     });
 
     it("'app-transfer list' defaults --format to table", () => {
