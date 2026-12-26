@@ -745,7 +745,7 @@ describe("command-executor", () => {
         email: "other@example.com",
         force: true,
       });
-      expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledWith("MyApp", "other@example.com", undefined);
+      expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledWith("MyApp", "other@example.com", undefined, undefined);
       expect(mockSdkMethods.transferApp).not.toHaveBeenCalled();
       expect(logSpy.mock.calls.some((call) => String(call[0]).includes("22222222-2222-2222-2222-222222222222"))).toBe(true);
       expect(logSpy.mock.calls.some((call) => String(call[0]).includes("No email is sent"))).toBe(true);
@@ -797,7 +797,7 @@ describe("command-executor", () => {
         mockSdkMethods.createAppTransfer.mockResolvedValue(CREATED);
         await create({ totp: " 012 345 " });
         expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledTimes(1);
-        expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledWith("MyApp", "other@example.com", "012345");
+        expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledWith("MyApp", "other@example.com", "012345", undefined);
         expect(mockPromptGet).not.toHaveBeenCalled();
       });
 
@@ -914,6 +914,35 @@ describe("command-executor", () => {
         setTotpAnswer("654321");
         await expect(create()).rejects.toMatchObject({ statusCode: 429, code: "too_many_mfa_attempts" });
         expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledTimes(2);
+      });
+
+      it("carries the custom hostname acknowledgement on the first request and on the step-up retry", async () => {
+        mockSdkMethods.createAppTransfer.mockRejectedValueOnce(stepUpRefusal()).mockResolvedValueOnce(CREATED);
+        setTotpAnswer("654321");
+        await create({ acknowledgeCustomHostnames: true });
+        expect(mockSdkMethods.createAppTransfer.mock.calls).toEqual([
+          ["MyApp", "other@example.com", undefined, true],
+          ["MyApp", "other@example.com", "654321", true],
+        ]);
+      });
+
+      it.each([
+        ["the first request", 0],
+        ["the step-up retry", 1],
+      ])("names --acknowledge-custom-hostnames when %s is refused over a custom hostname", async (_label, stepUpRefusals) => {
+        if (stepUpRefusals === 1) {
+          mockSdkMethods.createAppTransfer.mockRejectedValueOnce(stepUpRefusal());
+        }
+        mockSdkMethods.createAppTransfer.mockRejectedValueOnce(
+          new AetherError("Send 'acknowledgeCustomHostnames': true to continue.", 409, "req_ch", "transfer_custom_hostnames_unacknowledged")
+        );
+        setTotpAnswer("654321");
+        const error = await create().catch((err: unknown) => err);
+        expect(error).toBeInstanceOf(AetherError);
+        expect(error.message).toMatch(/No transfer was created.*stop getting them once the transfer is accepted.*--acknowledge-custom-hostnames/);
+        expect(error.message).not.toMatch(/acknowledgeCustomHostnames/);
+        expect(error).toMatchObject({ statusCode: 409, requestId: "req_ch", code: "transfer_custom_hostnames_unacknowledged" });
+        expect(mockSdkMethods.createAppTransfer).toHaveBeenCalledTimes(stepUpRefusals + 1);
       });
     });
 

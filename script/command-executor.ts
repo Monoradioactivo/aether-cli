@@ -392,6 +392,7 @@ function formatAppTransferWarnings(warnings: AppTransferWarnings): string[] {
 }
 
 const STEP_UP_REQUIRED_CODE = "step_up_required";
+const CUSTOM_HOSTNAMES_UNACKNOWLEDGED_CODE = "transfer_custom_hostnames_unacknowledged";
 const TOTP_CODE_PATTERN = /^\d{6}$/;
 const PASSKEY_ONLY_TRANSFER_GUIDANCE = "An account that only uses passkeys has to create the transfer from the dashboard.";
 
@@ -413,6 +414,18 @@ function canPromptForStepUp(command: cli.ICommand): boolean {
 
 function transferStepUpError(refusal: AetherError, message: string): AetherError {
   return new AetherError(`${message} ${PASSKEY_ONLY_TRANSFER_GUIDANCE}`, refusal.statusCode, refusal.requestId, refusal.code);
+}
+
+function explainCustomHostnameRefusal(error: unknown): never {
+  if (error instanceof AetherError && error.code === CUSTOM_HOSTNAMES_UNACKNOWLEDGED_CODE) {
+    throw new AetherError(
+      "No transfer was created. Your workspace has a custom hostname in use, and installed copies of the app that check for updates on it stop getting them once the transfer is accepted. To create the transfer anyway, re-run with --acknowledge-custom-hostnames.",
+      error.statusCode,
+      error.requestId,
+      error.code
+    );
+  }
+  throw error;
 }
 
 function promptForTotpCode(): Promise<string> {
@@ -447,7 +460,7 @@ async function createAppTransferWithStepUp(
   suppliedCode: string | undefined
 ): Promise<AppTransferCreateResponse> {
   try {
-    return await sdk.createAppTransfer(command.appName, command.email, suppliedCode);
+    return await sdk.createAppTransfer(command.appName, command.email, suppliedCode, command.acknowledgeCustomHostnames);
   } catch (error: unknown) {
     if (!isStepUpRequired(error)) {
       throw error;
@@ -476,7 +489,7 @@ async function createAppTransferWithStepUp(
   const retryCode = normalizeTotpCode(answer);
 
   try {
-    return await sdk.createAppTransfer(command.appName, command.email, retryCode);
+    return await sdk.createAppTransfer(command.appName, command.email, retryCode, command.acknowledgeCustomHostnames);
   } catch (error: unknown) {
     if (isStepUpRequired(error)) {
       throw transferStepUpError(
@@ -505,20 +518,22 @@ function appTransferCreate(command: cli.IAppTransferCreateCommand): Promise<void
       return;
     }
 
-    return createAppTransferWithStepUp(command, suppliedCode).then((result: AppTransferCreateResponse): void => {
-      log(
-        'Created pending cross-workspace transfer of app "' +
-          command.appName +
-          '" to "' +
-          command.email +
-          '". Transfer id: ' +
-          result.transfer.id +
-          "."
-      );
-      log("Ownership has not moved yet. The recipient must run `aether app-transfer accept " + result.transfer.id + "`.");
-      log("No email is sent. Share the transfer id with the recipient, or have them run `aether app-transfer ls` after `aether login`.");
-      formatAppTransferWarnings(result.warnings).forEach((line: string) => log(line));
-    });
+    return createAppTransferWithStepUp(command, suppliedCode)
+      .catch(explainCustomHostnameRefusal)
+      .then((result: AppTransferCreateResponse): void => {
+        log(
+          'Created pending cross-workspace transfer of app "' +
+            command.appName +
+            '" to "' +
+            command.email +
+            '". Transfer id: ' +
+            result.transfer.id +
+            "."
+        );
+        log("Ownership has not moved yet. The recipient must run `aether app-transfer accept " + result.transfer.id + "`.");
+        log("No email is sent. Share the transfer id with the recipient, or have them run `aether app-transfer ls` after `aether login`.");
+        formatAppTransferWarnings(result.warnings).forEach((line: string) => log(line));
+      });
   });
 }
 

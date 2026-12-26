@@ -122,6 +122,7 @@ export interface IAppTransferCreateCommand extends ICommand {
   appName: string;
   email: string;
   totp?: string;
+  acknowledgeCustomHostnames?: boolean;
 }
 
 export interface IAppTransferListCommand extends ICommand {
