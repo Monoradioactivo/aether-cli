@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/Monoradioactivo/aether-cli/compare/v0.18.0...v0.18.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **release:** ignore the owner in an app name when guessing its platform ([#253](https://github.com/Monoradioactivo/aether-cli/issues/253)) ([cc9201e](https://github.com/Monoradioactivo/aether-cli/commit/cc9201e3e740f86b5d5fbc6e417208ce8008c026))
+
 ## [0.18.0](https://github.com/Monoradioactivo/aether-cli/compare/v0.17.3...v0.18.0) (2026-12-26)
 
 
