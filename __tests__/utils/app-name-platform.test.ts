@@ -30,6 +30,14 @@ describe("platformsNamedByAppName", () => {
     }
   );
 
+  it.each([
+    ["android@agency.example:MyApp", []],
+    ["dev@ios.example:MyApp-Android", ["android"]],
+    ["android@agency.example:iOS", ["ios"]],
+  ])("ignores the owner's address in %s", (appName, expected) => {
+    expect(platformsNamedByAppName(appName)).toEqual(expected);
+  });
+
   it.each(["MyApp-iOS-Android", "MyAppIosAndroid"])("reads %s as naming both platforms", (appName) => {
     expect(platformsNamedByAppName(appName)).toEqual(["ios", "android"]);
   });
