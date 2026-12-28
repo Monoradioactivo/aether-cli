@@ -12,16 +12,21 @@ export interface PlatformMismatchWarnings {
   afterRelease: (releasedLabel: string) => string;
 }
 
+function withoutOwnerEmail(appName: string): string {
+  return appName.slice(appName.lastIndexOf(":") + 1);
+}
+
 export function platformsNamedByAppName(appName: string): ReleasePlatform[] {
+  const ownName = withoutOwnerEmail(appName);
   const named: ReleasePlatform[] = [];
   if (
-    IOS_AS_SEPARATE_WORD.test(appName) ||
-    IOS_CASED_NOT_AFTER_CAPITAL.test(appName) ||
-    IOS_CAPITALIZED_AFTER_LOWERCASE_OR_DIGIT.test(appName)
+    IOS_AS_SEPARATE_WORD.test(ownName) ||
+    IOS_CASED_NOT_AFTER_CAPITAL.test(ownName) ||
+    IOS_CAPITALIZED_AFTER_LOWERCASE_OR_DIGIT.test(ownName)
   ) {
     named.push("ios");
   }
-  if (ANDROID_IN_NAME.test(appName)) {
+  if (ANDROID_IN_NAME.test(ownName)) {
     named.push("android");
   }
   return named;
